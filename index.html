@@ -1,0 +1,2223 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>EscleroCuidado / ScleroCare — Esclerose Sistémica</title>
+  <!-- Tailwind CSS CDN for compact, responsive, mobile-first styling -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet" />
+  <style>
+    /* Core typography, sclerodactyly-safe sizing, example indicators & print isolation */
+    html, body { font-family: 'Inter', system-ui, -apple-system, sans-serif; -webkit-tap-highlight-color: transparent; }
+    .large-touch { font-size: 17px; }
+    .large-touch button, .large-touch input, .large-touch select { min-height: 50px; }
+    .is-example-card { border: 2px dashed #D97706 !important; }
+    .example-badge {
+      display: inline-flex; align-items: center; gap: 3px;
+      padding: 2px 8px; border-radius: 999px; font-size: 10px; font-weight: 900;
+      letter-spacing: 0.04em; text-transform: uppercase;
+      background: #FEF3C7; color: #92400E; border: 1px solid #F59E0B;
+      vertical-align: middle;
+    }
+    @keyframes toastIn { from { opacity: 0; transform: translateY(-8px); } to { opacity: 1; transform: translateY(0); } }
+    .toast-anim { animation: toastIn 0.2s ease-out; }
+    /* Print styling & SOS-only print isolation */
+    @media print {
+      .no-print { display: none !important; }
+      body, html { background: #ffffff !important; color: #0f172a !important; }
+      .print-clean { background: #ffffff !important; color: #0f172a !important; border: 1px solid #cbd5e1 !important; box-shadow: none !important; break-inside: avoid; }
+      .print-clean * { color: #0f172a !important; }
+      .example-badge { background: #fde68a !important; color: #000000 !important; border: 1px solid #b45309 !important; }
+      body:not(.print-sos-only) .modal-backdrop { display: none !important; }
+      body.print-sos-only #app-shell { display: none !important; }
+      body.print-sos-only .print-sos-modal { display: block !important; position: static !important; background: #ffffff !important; padding: 0 !important; overflow: visible !important; }
+      body.print-sos-only .sos-modal-card { max-height: none !important; max-width: 100% !important; overflow: visible !important; box-shadow: none !important; border: 2px solid #dc2626 !important; }
+      body.print-sos-only .sos-strip { background: #dc2626 !important; color: #ffffff !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    }
+  </style>
+</head>
+<body class="min-h-screen overflow-x-hidden transition-colors duration-200 bg-[#F4F7F6] text-slate-900">
+  <div id="root"></div>
+
+  <script>
+  (() => {
+    'use strict';
+
+    // =========================================================================
+    // 1. STORAGE KEYS, CONSTANTS & SAFE UTILITIES
+    // =========================================================================
+    const DATA_KEY = 'esclerocuidado_web_v5';
+    const LEGACY_KEYS = ['sclerocare_data_v4', 'sclerocare_data_v3', 'sclerocare_data_v2', 'sclerocare_data_v1'];
+    const PREFS_KEY = 'esclerocuidado_prefs_v5';
+    const TIMERS_KEY = 'esclerocuidado_timers_v5';
+    const MAX_IMPORT_BYTES = 5 * 1024 * 1024;
+    const WALK_CAP_SEC = 360;
+
+    const esc = (v) => String(v == null ? '' : v)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+
+    const getLocalDate = (offset = 0) => {
+      const d = new Date();
+      d.setDate(d.getDate() + offset);
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    };
+
+    const getTimeHM = (d = new Date()) => `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+    const fmtClock = (ts) => { try { return new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); } catch { return ''; } };
+    const fmtDur = (s) => {
+      const sec = Math.max(0, Math.floor(s || 0));
+      const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), r = sec % 60;
+      return h > 0 ? `${h}h ${String(m).padStart(2, '0')}m ${String(r).padStart(2, '0')}s` : `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
+    };
+    const fmtDay = (ds, lang) => {
+      try {
+        const [y, m, d] = String(ds).split('-').map(Number);
+        return new Date(y, m - 1, d).toLocaleDateString(lang === 'pt' ? 'pt-PT' : 'en-GB', { weekday: 'short' }).slice(0, 3);
+      } catch { return ds; }
+    };
+    const clamp = (v, lo, hi, fb = 0) => { const n = Number(v); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : fb; };
+    const inDays = (ds, days) => !days || !ds || String(ds) >= getLocalDate(-(days - 1));
+    const uid = (p) => `${p}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+
+    const storeGet = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
+    const storeSet = (k, v) => { try { localStorage.setItem(k, v); return true; } catch { return false; } };
+
+    const chime = (freq = 528, dur = 0.4, on = true) => {
+      if (!on) return;
+      try {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return;
+        const ctx = new AC(), osc = ctx.createOscillator(), g = ctx.createGain();
+        osc.type = 'sine'; osc.frequency.setValueAtTime(freq, ctx.currentTime);
+        g.gain.setValueAtTime(0.001, ctx.currentTime);
+        g.gain.exponentialRampToValueAtTime(0.1, ctx.currentTime + 0.04);
+        g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + dur);
+        osc.connect(g); g.connect(ctx.destination);
+        osc.start(); osc.stop(ctx.currentTime + dur + 0.05);
+        setTimeout(() => { try { ctx.close(); } catch {} }, (dur + 0.25) * 1000);
+      } catch {}
+    };
+
+    const copyText = async (txt) => {
+      try { if (navigator.clipboard && navigator.clipboard.writeText) { await navigator.clipboard.writeText(txt); return true; } } catch {}
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = txt; ta.setAttribute('readonly', '');
+        ta.style.cssText = 'position:fixed;opacity:0';
+        document.body.appendChild(ta); ta.select();
+        const ok = document.execCommand('copy');
+        document.body.removeChild(ta); return ok;
+      } catch { return false; }
+    };
+
+    // =========================================================================
+    // 2. COMPACT INLINE SVG ICONS
+    // =========================================================================
+    const SVG_PATHS = {
+      home: '<path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z"/>',
+      thermometer: '<path d="M14 4v10.54a4 4 0 1 1-4 0V4a2 2 0 0 1 4 0Z"/>',
+      hand: '<path d="M18 11V6a2 2 0 0 0-4 0v4M14 10V4a2 2 0 0 0-4 0v6M10 10.5V6a2 2 0 0 0-4 0v8M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"/>',
+      lungs: '<path d="M12 3v8M12 8c-2.5 0-5 2-6 5.5-.8 2.8-.2 6.5 2 7.5 1.8.8 3.2-.5 3.5-2.5.2-1.4.5-3 .5-5.5M12 8c2.5 0 5 2 6 5.5.8 2.8.2 6.5-2 7.5-1.8.8-3.2-.5-3.5-2.5-.2-1.4-.5-3-.5-5.5"/>',
+      activity: '<polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>',
+      utensils: '<path d="M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2M7 2v20M21 15V2a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2h3v7"/>',
+      fileText: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/>',
+      alert: '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/>',
+      shield: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>',
+      clock: '<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>',
+      mic: '<path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/>',
+      play: '<polygon points="5 3 19 12 5 21 5 3"/>',
+      pause: '<rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/>',
+      stop: '<rect x="5" y="5" width="14" height="14" rx="2"/>',
+      reset: '<polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/>',
+      check: '<polyline points="20 6 9 17 4 12"/>',
+      trash: '<polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6M10 11v6M14 11v6"/>',
+      sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>',
+      moon: '<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>',
+      vol: '<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/>',
+      volOff: '<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/>',
+      printer: '<polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/>',
+      download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>',
+      upload: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/>',
+      copy: '<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
+      heart: '<path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/>',
+      idCard: '<rect x="2" y="5" width="20" height="14" rx="2"/><circle cx="8" cy="11" r="2"/><path d="M14 10h4M14 14h4"/>',
+      spark: '<path d="m12 3 1.9 5.8 5.8 1.9-5.8 1.9L12 18.4l-1.9-5.8-5.8-1.9 5.8-1.9Z"/>',
+      help: '<circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/>',
+      x: '<line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>',
+    };
+    const ic = (name, sz = 18) => `<svg width="${sz}" height="${sz}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="shrink-0 inline-block" aria-hidden="true">${SVG_PATHS[name] || ''}</svg>`;
+
+    // =========================================================================
+    // 3. BILINGUAL DICTIONARY — EUROPEAN PORTUGUESE (pt-PT) & ENGLISH (en)
+    // =========================================================================
+    const T = {
+      pt: {
+        app: 'EscleroCuidado',
+        tag: 'Acompanhante Diário — Esclerose Sistémica',
+        exBadge: 'EXEMPLO',
+        exBanner: 'Os cartões com contorno tracejado laranja são EXEMPLOS de demonstração para ver como funciona. Os seus registos reais nunca se misturam com eles.',
+        clearExBtn: 'Limpar Só Exemplos',
+        fillExBtn: 'Preencher exemplo no formulário',
+        howToBtn: 'Como preencher (3 passos)',
+        quotaWarn: 'Memória local quase cheia — exporte uma cópia JSON em Médico.',
+        footer: 'Aviso Legal e Médico: O EscleroCuidado é uma ferramenta informativa de autocuidado e preparação de consulta. Não é um dispositivo médico certificado, não faz diagnósticos nem substitui o reumatologista ou o 112. Todos os dados ficam guardados apenas neste dispositivo.',
+        nav: { overview: 'Início', raynauds: 'Raynaud', hands: 'Mãos', lungs: 'Pulmões', exercises: 'Fisio', giHealth: 'Refluxo', report: 'Médico' },
+        ctrl: { sos: 'Cartão SOS', flags: 'Alertas', close: 'Fechar', undo: 'Anular', deleted: 'Registo eliminado.', large: 'Botões Grandes+' },
+        qs: {
+          title: 'Guia Rápido (30 segundos)',
+          items: [
+            ['EXEMPLO', 'Cartões com contorno laranja são apenas demonstração. Toque em "Limpar Só Exemplos" quando quiser começar só com os seus dados.'],
+            ['PREENCHER', 'Cada secção tem botões grandes (sem arrastar) e um botão "Preencher exemplo no formulário" para experimentar sem medo.'],
+            ['SOS', 'Toque em "Cartão SOS" no topo para mostrar imediatamente aos médicos ou dentista os alertas de oximetria, tensão e refluxo.'],
+          ],
+        },
+        subtypes: { unspecified: 'Não especificado', limited: 'Limitada', diffuse: 'Difusa', overlap: 'Sobreposição', sine: 'Sine Scleroderma' },
+        triggers: { cold_air: 'Ar frio / Exterior', ac: 'Ar condicionado', cold_water: 'Água ou objeto frio', fridge: 'Frigorífico / Congelador', stress: 'Stresse emocional', morning: 'Frio matinal' },
+        medTimings: { before_bf: '30 min antes do pequeno-almoço', meal: 'À refeição', morning: 'Manhã', night: 'Noite / Deitar', sos: 'SOS' },
+        home: {
+          title: 'Mantenha o Calor e o Conforto',
+          sub: 'Apoio diário desenhado para rigidez nos dedos, Raynaud, úlceras digitais, pulmões e refluxo.',
+          startRay: 'Iniciar Cronómetro Raynaud',
+          stopRay: 'Parar e Registar Crise',
+          rayLive: 'Crise Raynaud',
+          mealLive: 'Erguido pós-refeição',
+          walkLive: 'Caminhada',
+          safeAt: 'Seguro deitar-se às',
+          goPhysio: 'Fisio Mãos e Boca (5 min)',
+          goLungs: 'Pulmões e Caminhada Suave',
+          goGi: 'Refluxo, Medicação e Voz',
+          kRay: 'Raynaud (7d)', kUlc: 'Lesões Ativas', kBp: 'Última TA', kAp: 'Abertura Bucal',
+          rcsTitle: 'Índice Diário de Raynaud (RCS)',
+          rcsSub: 'Quanta dificuldade o Raynaud causou hoje? (0 = Nenhuma · 10 = Extrema)',
+          rcsSaved: 'Gravado hoje',
+          coldTitle: 'Proteção Rápida ao Frio',
+          presets: [['Congelador', 4], ['Rua Fria', 10], ['Ar Cond.', 18], ['Casa Quente', 23]],
+          coldHigh: 'Risco elevado de vasoespasmo! Aqueça primeiro o tronco, vista luvas térmicas antes de abrir o frigorífico ou sair e evite correntes de ar.',
+          coldMed: 'Frio moderado ou ar condicionado: mantenha os pulsos tapados, beba líquidos mornos e aqueça as mãos antes de alongar.',
+          coldLow: 'Ambiente confortável. Boa altura para hidratar a pele após banho morno e fazer alongamentos suaves.',
+          medsPending: 'medicamento(s) por marcar hoje',
+          bpWarn: 'Última tensão arterial elevada ou com subida relevante — reveja em Médico.',
+          ulcWarn: 'lesão(ões) com sinais de alerta de infeção.',
+          steroidNote: 'Toma corticoides: vigie a tensão arterial em casa com regularidade (alerta SRC).',
+        },
+        ray: {
+          title: 'Fenómeno de Raynaud e Aquecimento Seguro',
+          sub: 'Cronometre crises em direto ou registe episódios anteriores para levar à consulta.',
+          guide: ['1. Se a crise começou agora, carregue em "Iniciar Crise" (ou ajuste data, hora e minutos à mão).', '2. Marque as cores que viu nos dedos, o desencadeante e a dor/dormência de 0 a 10.', '3. Carregue em "Guardar Episódio" — aparece logo no gráfico e no resumo médico.'],
+          timer: 'Cronómetro de Crise', start: 'Iniciar Crise', stop: 'Parar e Preparar', discard: 'Descartar',
+          warmTitle: 'Reaquecimento Seguro (Evitar Queimaduras)',
+          warmSteps: [
+            'Aqueça primeiro o tronco (camisola, manta ou bebida morna).',
+            'Use apenas água MORNA — nunca quente nem botijas direto em dedos dormentes.',
+            'Faça círculos lentos com os braços para levar sangue às pontas dos dedos.',
+            'Não esfregue com força se a pele estiver tensa ou com feridas.',
+          ],
+          form: 'Registar Episódio de Raynaud',
+          date: 'Data', time: 'Hora', dur: 'Duração (min)', phases: 'Cores observadas',
+          ph: { white: 'Branco (Pálido)', blue: 'Azul / Roxo', red: 'Vermelho (Latejar)' },
+          asym: 'Afetou só um dedo ou deixou ponta escura que não recupera?',
+          asymWarn: 'Ponta escura persistente ou muito assimétrica deve ser avaliada brevemente pelo reumatologista.',
+          trig: 'Desencadeante provável', sev: 'Dor / Dormência', notes: 'Notas opcionais (ex.: durou mais na mão direita)...',
+          save: 'Guardar Episódio', chart: 'Frequência (Últimos 7 Dias)', hist: 'Episódios Recentes', empty: 'Sem episódios registados.',
+          errDur: 'A duração deve ficar entre 1 e 360 minutos.',
+        },
+        hands: {
+          title: 'Mapa das Mãos, Úlceras e Rigidez da Pele',
+          sub: 'Toque num dedo no diagrama ou nos botões abaixo para acompanhar úlceras, cicatrizes ou calcinose.',
+          guide: ['1. Escolha o dedo afetado no desenho das mãos ou nos 10 botões grandes abaixo.', '2. Selecione tipo (Úlcera, Cicatriz ou Calcinose), estado, diâmetro aproximado (mm) e dor.', '3. Marque sinais de infeção se existirem e carregue em "Guardar Registo do Dedo".'],
+          left: 'Mão Esquerda', right: 'Mão Direita',
+          fingers: { Thumb: 'Polegar', Index: 'Indicador', Middle: 'Médio', Ring: 'Anelar', Pinky: 'Mindinho' },
+          selected: 'Dedo Selecionado',
+          types: { ulcer: 'Úlcera Digital', pitting: 'Cicatriz Puntiforme', calcinosis: 'Calcinose' },
+          statuses: { new: 'Nova', active: 'Aberta / Ativa', healing: 'Em Cicatrização', healed: 'Cicatrizada' },
+          diam: 'Diâmetro aproximado (mm) — opcional', pain: 'Dor no local',
+          infLabel: 'Sinais de Alerta de Infeção',
+          inf: { redness: 'Vermelhidão a espalhar', warmth: 'Calor ou inchaço', drainage: 'Pus ou secreção', throbbing: 'Dor latejante crescente' },
+          infWarn: 'Sinais de infeção assinalados: contacte prontamente o reumatologista ou enfermagem de feridas.',
+          carePh: 'Nota de cuidado (ex.: penso não aderente, pomada de barreira)...',
+          save: 'Guardar Registo do Dedo', list: 'Dedos em Seguimento', empty: 'Sem lesões registadas.',
+          markHeal: 'Cicatrização', markDone: 'Cicatrizada', delta: 'Evolução',
+          tip: 'Cuidado da pele: aplique creme espesso sem perfume logo após banho morno (evite água muito quente).',
+          skinTitle: 'Tensão / Rigidez da Pele (Autoavaliação)',
+          skinSub: 'Autoavaliação subjetiva (não substitui o mRSS clínico).',
+          regions: { hands: 'Mãos e Dedos', forearms: 'Antebraços', face: 'Rosto e Mandíbula', chest: 'Peito / Tronco', feet: 'Pés e Pernas' },
+          levels: ['Normal', 'Ligeira', 'Moderada', 'Muito Tensa'],
+          legend: [['#D97706', 'Nova/Ativa'], ['#0284C7', 'Cicatrização'], ['#059669', 'Cicatrizada'], ['#DC2626', 'Infeção']],
+          errDiam: 'O diâmetro deve ficar entre 0 e 60 mm.',
+        },
+        lungs: {
+          title: 'Saúde Pulmonar e Caminhada Confortável',
+          sub: 'Acompanhe falta de ar, tosse seca e tolerância a caminhadas suaves (vigilância DPI/HAP).',
+          guide: ['1. Use o cronómetro até 6 minutos ao seu ritmo confortável — ou escolha "Só Repouso".', '2. Indique a falta de ar (Escala de Borg 0–10) e, se tiver oxímetro, registe a SpO2 assinalando se as mãos estavam quentes ou frias.', '3. Marque eventuais sintomas e guarde para o relatório médico.'],
+          legal: 'Aviso: Registo pessoal ao seu ritmo — NÃO é uma Prova de Marcha de 6 Minutos hospitalar supervisionada. Nunca se force até à exaustão.',
+          stopTitle: 'Pare Imediatamente e Sente-se se Sentir:',
+          stopList: ['Dor, aperto ou pressão no peito.', 'Tonturas, visão turva ou sensação de desmaio.', 'Falta de ar súbita/intensa ou palpitações aceleradas (se não aliviar em repouso, ligue 112).'],
+          timer: 'Cronómetro de Caminhada Suave (Máx. 6 Min)',
+          start: 'Iniciar Caminhada', pause: 'Pausar', resume: 'Retomar', stopLog: 'Parar e Registar', discard: 'Descartar',
+          form: 'Registar Conforto Respiratório',
+          durLabel: 'Duração da Caminhada (min)', restBtn: 'Só Repouso',
+          distLabel: 'Distância estimada (m) — opcional',
+          borgLabel: 'Falta de Ar (Borg Modificada)', borgHint: '0 = Nenhuma · 2 = Ligeira · 3 = Moderada · 5 = Forte · 7+ = Alerta',
+          spo2Title: 'Oximetria (SpO2 %) — Opcional',
+          spo2Warn: 'Atenção ao Raynaud: dedos frios dão valores falsamente baixos! Aqueça as mãos ou meça na testa/orelha.',
+          spo2R: 'SpO2 Repouso (%)', spo2P: 'SpO2 Pós-Esforço (%)',
+          handWarm: 'Mãos Quentes / Testa-Orelha (Fiável)', handCold: 'Mãos Frias / Raynaud (Pode dar falso baixo)',
+          coldNotice: 'SpO2 baixa com mãos frias: o vasoespasmo nos dedos altera frequentemente o oxímetro. Reaqueça suavemente antes de assumir falta de oxigénio.',
+          symLabel: 'Sintomas Pulmonares / Cardíacos Hoje',
+          syms: { dryCough: 'Tosse seca persistente', ankleSwelling: 'Inchaço nos tornozelos/pernas', dizziness: 'Tonturas ao esforço', chestDiscomfort: 'Aperto ou dor no peito' },
+          redAlert: 'Alerta Pulmonar/Cardíaco: Borg ≥7, SpO2 ≤92% com mãos quentes, tonturas ou dor no peito. Contacte o médico — ou ligue 112 se for agudo.',
+          notesPh: 'Notas (ex.: corredor plano em casa, pausas)...',
+          save: 'Guardar Registo Pulmonar', chart: 'Evolução Borg e Caminhada', hist: 'Registos Pulmonares', empty: 'Sem registos.',
+          relTag: 'Fiável', coldTag: 'Mãos frias', restTag: 'Só repouso',
+          errDur: 'A duração deve ficar entre 0 e 60 minutos.', errDist: 'A distância deve ficar entre 0 e 5000 metros.', errSpo2: 'SpO2 deve ficar entre 50% e 100%.',
+        },
+        physio: {
+          title: 'Fisioterapia Suave e Pacing',
+          sub: 'Alongamentos suaves diários ajudam a preservar mobilidade das mãos, boca (microstomia) e respiração.',
+          warm: 'Antes de começar: aqueça as mãos 5 minutos em água morna ou com uma toalha morna húmida.',
+          tabs: { hand: 'Mãos', mouth: 'Boca (Microstomia)', breathing: 'Respiração' },
+          step: 'Exercício', rep: 'Rep', start: 'Iniciar', pause: 'Pausar', prev: 'Anterior', next: 'Seguinte',
+          doneBtn: 'Concluir Sessão', count: 'Sessões concluídas',
+          pacing: 'Gestão de Energia (Fadiga): divida tarefas em blocos curtos e descanse ANTES de ficar exausto(a).',
+          apTitle: 'Abertura Bucal (mm)',
+          apSub: 'Meça com cuidado a distância entre os dentes frontais superiores e inferiores (sem forçar), 1x por semana.',
+          apSave: 'Guardar (mm)', apRef: 'Referência confortável habitual: 35–45+ mm.',
+          errAp: 'Indique um valor entre 5 e 80 mm.',
+        },
+        gi: {
+          title: 'Refluxo, Medicação e Registo Diário',
+          sub: 'Ficar erguido após comer protege o esófago. Controle também a medicação diária e os sintomas.',
+          guide: ['1. Depois de comer, carregue em "Acabei de Comer" (2h–3h) para saber a hora exata em que pode deitar-se.', '2. Marque os medicamentos tomados hoje (as marcas reiniciam sozinhas amanhã).', '3. Avalie dor, fadiga, refluxo e secura (0–10) ou dite uma nota por voz.'],
+          upTitle: 'Temporizador Pós-Refeição (Erguido)', upSub: 'Escolha a duração erguido antes de se deitar:',
+          ateBtn: 'Acabei de Comer', stopBtn: 'Parar',
+          upDone: 'Janela concluída! Eleve a cabeceira da cama 15–20 cm com calços sólidos.',
+          habits: ['Bocados pequenos, mastigação lenta e golos de água morna.', 'Prefira várias refeições pequenas e húmidas.', 'Evite deitar-se ou inclinar-se 2 a 3 horas após comer.'],
+          medTitle: 'Medicação Diária', medSub: 'As marcas limpam-se automaticamente a cada novo dia.',
+          medPh: 'Ex.: Omeprazol 20 mg', addMed: 'Adicionar', resetMeds: 'Desmarcar Hoje', noMeds: 'Sem medicamentos.',
+          chkTitle: 'Registo Diário Multi-Sistema e Voz',
+          voiceOn: 'Falar Nota (PT-PT)', voiceOff: 'Parar Voz', voiceWait: 'A ouvir... fale calmamente',
+          voiceNo: 'Voz indisponível neste navegador.', voiceErr: 'Verifique a permissão do microfone.',
+          metrics: { pain: 'Dor Geral', fatigue: 'Fadiga', stress: 'Stresse', reflux: 'Refluxo / Azia', lowerGi: 'Intestino', sicca: 'Secura (Olhos/Boca)' },
+          dysph: 'Dificuldade a engolir / comida presa hoje',
+          notesPh: 'Notas do dia ou dite por voz...', saveChk: 'Guardar Registo Diário', hist: 'Registos Diários', empty: 'Sem registos.',
+        },
+        rep: {
+          title: 'Consulta Médica, TA e Cartão SOS',
+          sub: 'Gere um resumo limpo para o reumatologista, vigie a tensão arterial e mantenha o Cartão SOS pronto.',
+          period: 'Período:', periods: { '7': '7 dias', '30': '30 dias', '0': 'Tudo' },
+          hideEx: 'Ocultar exemplos no resumo',
+          printRep: 'Imprimir Relatório', printSos: 'Imprimir Só SOS', copy: 'Copiar Texto', openSos: 'Abrir SOS',
+          erTitle: 'Cartão de Alerta Médico e Dentário (SOS)', erBadge: 'ESCLEROSE SISTÉMICA',
+          erAlerts: [
+            'OXIMETRIA: Dedos frios/Raynaud dão valores falsamente baixos de SpO2. Usar sensor na testa ou lóbulo da orelha.',
+            'BRAÇADEIRA DE TA: Evitar sensores digitais no dedo (risco de vasoespasmo). Usar braçadeira padrão no braço.',
+            'VIA AÉREA / DENTISTA: Possível microstomia (abertura bucal reduzida) e risco elevado de refluxo/aspiração.',
+            'CRISE RENAL (SRC): Hipertensão súbita + cefaleia/visão turva = emergência médica (protocolo imediato de IECA).',
+            'CALOR & OLHOS: Salas frias e soros frios agravam vasoespasmo. Lubrificar bem os olhos secos em anestesia.',
+          ],
+          erLine: 'EMERGÊNCIA PT / UE: 112 · LINHA SNS 24: 808 24 24 24',
+          sumTitle: 'Resumo Estruturado para Consulta',
+          s1: '1. Fenómeno de Raynaud', s2: '2. Úlceras Digitais e Pele', s3: '3. Tensão Arterial e Medicação',
+          s4: '4. Fisioterapia e Abertura Bucal', s5: '5. Pulmões e Caminhada', s6: '6. Impacto Semanal (10 Domínios)', s7: '7. Perguntas Sugeridas para a Consulta',
+          noQ: 'Sem alertas automáticos neste período.',
+          sumDisc: 'Resumo informativo gerado por EscleroCuidado v5 com dados reportados pelo doente — não constitui diagnóstico.',
+          bpTitle: 'Tensão Arterial e Vigilância Renal (SRC)',
+          bpSub: 'Subida súbita (≥140/90 ou +30/+15 acima do seu habitual) exige avaliação rápida.',
+          sys: 'Sistólica (Máx)', dia: 'Diastólica (Mín)', saveBp: 'Guardar TA', noBp: 'Sem medições de TA.',
+          bpHigh: 'ALERTA TA: Valor elevado ou subida acentuada face ao habitual! Contacte o reumatologista hoje (ou 112 se tiver dor de cabeça forte/visão turva).',
+          bpSteroid: 'Vigilância reforçada: toma corticoides — registe a TA em casa com regularidade.',
+          errBp: 'Indique valores válidos (Máxima 40–300, Mínima 30–200, e Máxima maior que Mínima).',
+          impTitle: 'Impacto Semanal (10 Domínios)',
+          impSub: 'Autoavaliação informal 0–10 inspirada nos domínios EULAR ScleroID (não é índice clínico oficial).',
+          domains: { raynauds: 'Raynaud', handFn: 'Mãos', upperGi: 'Refluxo', lowerGi: 'Intestino', pain: 'Dor', fatigue: 'Fadiga', breath: 'Falta Ar', ulcers: 'Úlceras', mobility: 'Mobilidade', activities: 'Dia a Dia' },
+          profTitle: 'Perfil Clínico (Guardado Só Neste Dispositivo)',
+          pName: 'Nome', pSub: 'Subtipo', pDoc: 'Reumatologista / Telefone', pEm: 'Contacto Emergência', pAll: 'Alergias',
+          pBSys: 'TA Habitual Máx', pBDia: 'TA Habitual Mín', pSter: 'Toma corticoides (ex.: prednisolona)?', yes: 'Sim', no: 'Não',
+          resTitle: 'Apoio em Portugal',
+          resList: [
+            ['Emergência Médica', '112 (24h gratuito — Portugal e UE)'],
+            ['Linha SNS 24', '808 24 24 24 (triagem clínica e aconselhamento 24h)'],
+            ['APDE — Associação Portuguesa de Doentes com Esclerodermia', '(+351) 961 289 627 · associacao.apde@gmail.com'],
+          ],
+          exportBtn: 'Exportar JSON', importBtn: 'Importar JSON', loadExBtn: 'Recarregar Exemplos', resetBtn: 'Limpar Tudo',
+          resetAsk: 'Tem a certeza? Apaga todos os registos (exemplos e reais) deste dispositivo.',
+          loadAsk: 'Recarregar os dados de exemplo sem apagar os seus registos reais?',
+          confirmYes: 'Confirmar', cancel: 'Cancelar',
+        },
+        flags: {
+          title: 'Sinais de Alerta na Esclerodermia',
+          sub: 'Contacte o reumatologista, a SNS 24 (808 24 24 24) ou ligue 112 perante:',
+          banner: 'Dor no peito, falta de ar súbita, desmaio ou visão turva com TA muito alta: ligue 112 de imediato.',
+          items: [
+            ['Crise Renal Esclerodérmica (SRC)', 'Subida súbita da TA (≥140/90 ou +30/+15 acima do habitual), dor de cabeça forte, visão turva ou pouca urina.'],
+            ['Isquemia / Infeção Digital', 'Dedo branco/roxo que não recupera ao aquecer, dor intensa, pus, vermelhidão crescente ou calor local.'],
+            ['Alerta Pulmonar / Cardíaco', 'Falta de ar progressiva, tosse seca persistente, tornozelos inchados, tonturas ou aperto no peito.'],
+            ['Alerta Gastrointestinal', 'Dificuldade intensa em engolir líquidos, vómitos com sangue ou perda rápida de peso.'],
+          ],
+        },
+        toast: {
+          exCleared: 'Exemplos limpos! Os seus registos reais foram mantidos.',
+          exLoaded: 'Exemplos carregados (marcados com EXEMPLO).',
+          exFilled: 'Formulário preenchido com um exemplo — ajuste e guarde!',
+          saved: 'Registo guardado.', discarded: 'Descartado.', rcs: 'Índice RCS guardado.',
+          session: 'Sessão de fisioterapia registada!', mealDone: 'Tempo pós-refeição concluído!',
+          walkDone: '6 minutos alcançados! Descanse e registe o conforto.',
+          copied: 'Resumo copiado!', copyFail: 'Não foi possível copiar automaticamente.',
+          exported: 'Backup JSON exportado.', imported: 'Dados importados com sucesso.', importErr: 'Ficheiro JSON inválido (máx. 5 MB).',
+          resetDone: 'Todos os dados foram limpos.',
+        },
+      },
+      en: {
+        app: 'ScleroCare',
+        tag: 'Daily Companion — Systemic Sclerosis',
+        exBadge: 'EXAMPLE',
+        exBanner: 'Cards with a dashed orange border are sample EXAMPLES so you can see how the app works. Your real records never mix with them.',
+        clearExBtn: 'Clear Examples Only',
+        fillExBtn: 'Fill form with example',
+        howToBtn: 'How to fill (3 steps)',
+        quotaWarn: 'Local storage is nearly full — export a JSON backup in Doctor.',
+        footer: 'Medical & Legal Notice: ScleroCare is an informational self-management and visit-preparation aid. It is not a certified medical device, does not diagnose, and never replaces your rheumatologist or 112/911. All data stays strictly on this device.',
+        nav: { overview: 'Home', raynauds: "Raynaud's", hands: 'Hands', lungs: 'Lungs', exercises: 'Physio', giHealth: 'GI & Meds', report: 'Doctor' },
+        ctrl: { sos: 'SOS Card', flags: 'Red Flags', close: 'Close', undo: 'Undo', deleted: 'Entry removed.', large: 'Large Touch+' },
+        qs: {
+          title: 'Quick Start (30 seconds)',
+          items: [
+            ['EXAMPLE', 'Dashed orange cards are demo entries. Tap "Clear Examples Only" anytime to keep only your own records.'],
+            ['FILLING', 'Every screen uses large single-tap buttons and a "Fill form with example" button to try safely.'],
+            ['SOS', 'Tap "SOS Card" at the top to immediately show ER or dental staff key oximetry, BP, and reflux warnings.'],
+          ],
+        },
+        subtypes: { unspecified: 'Not specified', limited: 'Limited', diffuse: 'Diffuse', overlap: 'Overlap', sine: 'Sine Scleroderma' },
+        triggers: { cold_air: 'Cold air / Outdoors', ac: 'Air conditioning', cold_water: 'Cold water / object', fridge: 'Fridge / Freezer', stress: 'Emotional stress', morning: 'Morning chill' },
+        medTimings: { before_bf: '30 min before breakfast', meal: 'With meal', morning: 'Morning', night: 'Bedtime', sos: 'As needed' },
+        home: {
+          title: 'Warmth & Comfort First',
+          sub: 'Daily support designed for stiff fingers, Raynaud’s, digital ulcers, lungs, and reflux.',
+          startRay: "Start Raynaud's Timer",
+          stopRay: 'Stop & Log Attack',
+          rayLive: "Raynaud's Live",
+          mealLive: 'Post-Meal Upright',
+          walkLive: 'Comfort Walk',
+          safeAt: 'Safe to lie down at',
+          goPhysio: '5-Min Hand & Mouth Physio',
+          goLungs: 'Pulmonary & Comfort Walk',
+          goGi: 'GI, Meds & Voice Note',
+          kRay: "Raynaud's (7d)", kUlc: 'Active Lesions', kBp: 'Latest BP', kAp: 'Mouth Opening',
+          rcsTitle: "Today's Raynaud's Condition Score (RCS)",
+          rcsSub: "How much difficulty did Raynaud's cause today? (0 = None · 10 = Extreme)",
+          rcsSaved: 'Saved today',
+          coldTitle: 'Quick Cold-Shock Shield',
+          presets: [['Freezer', 4], ['Cold Air', 10], ['Strong AC', 18], ['Warm Room', 23]],
+          coldHigh: 'High vasospasm risk! Warm your core first, wear thermal gloves before opening the fridge or going out, and avoid drafts.',
+          coldMed: 'Moderate chill or AC: keep wrists covered, sip warm liquids, and warm hands before stretching.',
+          coldLow: 'Comfortable setting. Great time to apply thick fragrance-free moisturizer after a lukewarm shower and stretch gently.',
+          medsPending: 'medication(s) unchecked today',
+          bpWarn: 'Latest blood pressure is elevated or jumped noticeably — review in Doctor.',
+          ulcWarn: 'lesion(s) with infection warning flags.',
+          steroidNote: 'Taking corticosteroids: regular home BP monitoring is important (SRC vigilance).',
+        },
+        ray: {
+          title: "Raynaud's Phenomenon & Safe Rewarming",
+          sub: 'Time live attacks or log past episodes to share trends with your rheumatologist.',
+          guide: ['1. If an attack just started, tap "Start Attack" (or enter date, time, and minutes manually).', '2. Tap the color phases you saw, the likely trigger, and pain/numbness (0–10).', '3. Tap "Save Episode" to update your 7-day chart and doctor summary.'],
+          timer: 'Live Attack Stopwatch', start: 'Start Attack', stop: 'Stop & Prepare', discard: 'Discard',
+          warmTitle: 'Safe Rewarming (Burn Prevention)',
+          warmSteps: [
+            'Warm your core first (sweater, blanket, or warm drink).',
+            'Use LUKEWARM water only — never hot water or heating pads directly on numb fingers.',
+            'Gently windmill arms in slow circles to restore fingertip blood flow.',
+            'Avoid harsh rubbing if skin is tight or has ulcers.',
+          ],
+          form: "Log Raynaud's Episode",
+          date: 'Date', time: 'Time', dur: 'Duration (min)', phases: 'Observed colors',
+          ph: { white: 'White (Pale)', blue: 'Blue / Purple', red: 'Red (Throbbing)' },
+          asym: 'Only one finger affected or dark tip stayed discolored?',
+          asymWarn: 'Persistent dark or markedly asymmetric fingertip changes should be reviewed promptly by your rheumatologist.',
+          trig: 'Likely trigger', sev: 'Pain / Numbness', notes: 'Optional notes (e.g., lasted longer on right hand)...',
+          save: 'Save Episode', chart: 'Attack Frequency (7 Days)', hist: 'Recent Episodes', empty: 'No episodes logged.',
+          errDur: 'Duration must be between 1 and 360 minutes.',
+        },
+        hands: {
+          title: 'Hand Map, Digital Ulcers & Skin Tightness',
+          sub: 'Tap a finger on the diagram or buttons below to track ulcers, pitting scars, or calcinosis.',
+          guide: ['1. Pick the affected finger on the hand map or the 10 large buttons below.', '2. Choose type (Ulcer, Pitting Scar, or Calcinosis), status, approx. diameter (mm), and pain.', '3. Check any infection warning signs and tap "Save Finger Entry".'],
+          left: 'Left Hand', right: 'Right Hand',
+          fingers: { Thumb: 'Thumb', Index: 'Index', Middle: 'Middle', Ring: 'Ring', Pinky: 'Pinky' },
+          selected: 'Selected Finger',
+          types: { ulcer: 'Digital Ulcer', pitting: 'Pitting Scar', calcinosis: 'Calcinosis' },
+          statuses: { new: 'New', active: 'Open / Active', healing: 'Healing', healed: 'Healed' },
+          diam: 'Approx. diameter (mm) — optional', pain: 'Local pain',
+          infLabel: 'Infection Warning Signs',
+          inf: { redness: 'Spreading redness', warmth: 'Warmth or swelling', drainage: 'Pus or drainage', throbbing: 'Worsening throbbing' },
+          infWarn: 'Infection signs selected: contact your rheumatologist or wound clinic promptly.',
+          carePh: 'Care note (e.g., non-adherent dressing, barrier ointment)...',
+          save: 'Save Finger Entry', list: 'Monitored Fingers', empty: 'No entries logged.',
+          markHeal: 'Healing', markDone: 'Healed', delta: 'Trend',
+          tip: 'Skin care: apply thick fragrance-free moisturizer right after a lukewarm shower (avoid very hot water).',
+          skinTitle: 'Skin Tightness (Self-Report)',
+          skinSub: 'Subjective tracking (does not replace formal clinical mRSS).',
+          regions: { hands: 'Hands & Fingers', forearms: 'Forearms', face: 'Face & Jaw', chest: 'Chest / Trunk', feet: 'Feet & Legs' },
+          levels: ['Normal', 'Mild', 'Moderate', 'Tight'],
+          legend: [['#D97706', 'New/Active'], ['#0284C7', 'Healing'], ['#059669', 'Healed'], ['#DC2626', 'Infection']],
+          errDiam: 'Diameter must be between 0 and 60 mm.',
+        },
+        lungs: {
+          title: 'Pulmonary Health & Comfort Walk',
+          sub: 'Track breathlessness, dry cough, and gentle walk tolerance (ILD/PAH awareness).',
+          guide: ['1. Use the timer up to 6 minutes at a comfortable pace — or tap "Rest Only".', '2. Rate breathlessness (Modified Borg 0–10) and optional SpO2, tagging warm vs cold hands.', '3. Check any symptoms and save to include in your doctor report.'],
+          legal: 'Notice: Personal self-paced log — NOT a clinically supervised hospital 6MWT. Never push to exhaustion.',
+          stopTitle: 'Stop Immediately & Sit Down If You Feel:',
+          stopList: ['Chest pain, tightness, or pressure.', 'Dizziness, blurred vision, or feeling faint.', 'Sudden/severe breathlessness or racing heartbeat (call 112 / 911 if acute).'],
+          timer: 'Self-Paced Comfort Walk Timer (6 Min Cap)',
+          start: 'Start Gentle Walk', pause: 'Pause', resume: 'Resume', stopLog: 'Stop & Log', discard: 'Discard',
+          form: 'Log Breathing Comfort',
+          durLabel: 'Walk Duration (min)', restBtn: 'Rest Only',
+          distLabel: 'Estimated distance (m) — optional',
+          borgLabel: 'Breathlessness (Modified Borg)', borgHint: '0 = None · 2 = Slight · 3 = Moderate · 5 = Severe · 7+ = Alert',
+          spo2Title: 'Pulse Oximetry (SpO2 %) — Optional',
+          spo2Warn: "Raynaud's caution: cold fingers read falsely low! Warm hands or use a forehead/earlobe sensor.",
+          spo2R: 'Resting SpO2 (%)', spo2P: 'Post-Walk SpO2 (%)',
+          handWarm: 'Warm Hands / Forehead-Ear (Reliable)', handCold: "Cold Hands / Raynaud's (May read low)",
+          coldNotice: "Low SpO2 with cold hands: finger vasospasm frequently causes false low readings. Rewarm gently before assuming low oxygen.",
+          symLabel: 'Pulmonary / Cardiac Signs Today',
+          syms: { dryCough: 'Persistent dry cough', ankleSwelling: 'Ankle/leg swelling', dizziness: 'Exertional dizziness', chestDiscomfort: 'Chest tightness/pain' },
+          redAlert: 'Pulmonary / Cardiac Alert: Borg ≥7, SpO2 ≤92% with warm hands, dizziness, or chest discomfort. Contact your doctor — or call 112 / 911 if acute.',
+          notesPh: 'Notes (e.g., flat indoor hallway, pauses)...',
+          save: 'Save Pulmonary Entry', chart: 'Borg & Walk Trend', hist: 'Pulmonary Logs', empty: 'No logs yet.',
+          relTag: 'Reliable', coldTag: 'Cold hands', restTag: 'Rest only',
+          errDur: 'Duration must be between 0 and 60 minutes.', errDist: 'Distance must be between 0 and 5000 meters.', errSpo2: 'SpO2 must be between 50% and 100%.',
+        },
+        physio: {
+          title: 'Gentle Physio & Fatigue Pacing',
+          sub: 'Gentle daily stretches support hand, mouth (microstomia), and chest mobility.',
+          warm: 'Before starting: warm hands for 5 minutes in lukewarm water or a warm damp towel.',
+          tabs: { hand: 'Hands', mouth: 'Mouth (Microstomia)', breathing: 'Breathing' },
+          step: 'Exercise', rep: 'Rep', start: 'Start', pause: 'Pause', prev: 'Prev', next: 'Next',
+          doneBtn: 'Complete Session', count: 'Sessions completed',
+          pacing: 'Fatigue Pacing: break demanding tasks into short blocks and rest BEFORE hitting exhaustion.',
+          apTitle: 'Mouth Opening (mm)',
+          apSub: 'Gently measure the vertical distance between upper and lower front teeth (without forcing) once a week.',
+          apSave: 'Save (mm)', apRef: 'Typical comfortable target: 35–45+ mm.',
+          errAp: 'Enter a value between 5 and 80 mm.',
+        },
+        gi: {
+          title: 'Reflux, Meds & Daily Check-In',
+          sub: 'Staying upright after meals protects your esophagus. Track daily medications and symptoms here.',
+          guide: ['1. Right after eating, tap "I Just Ate" (2h–3h) to see the exact clock time safe to lie down.', '2. Check off today’s medications (checkmarks auto-reset tomorrow).', '3. Rate pain, fatigue, reflux, and dryness (0–10) or dictate a voice note.'],
+          upTitle: 'Post-Meal Upright Timer', upSub: 'Choose upright duration before lying flat:',
+          ateBtn: 'I Just Ate', stopBtn: 'Stop',
+          upDone: 'Upright window complete! Elevate the head of your bed 15–20 cm using solid risers.',
+          habits: ['Small bites, thorough chewing, and sips of warm water.', 'Prefer smaller, frequent, moist meals.', 'Avoid lying flat or bending forward for 2–3 hours after eating.'],
+          medTitle: 'Daily Medications', medSub: 'Checkmarks automatically reset each new calendar day.',
+          medPh: 'e.g., Omeprazole 20 mg', addMed: 'Add', resetMeds: 'Uncheck Today', noMeds: 'No medications.',
+          chkTitle: 'Daily Multi-System & Voice Log',
+          voiceOn: 'Speak Note (EN)', voiceOff: 'Stop Voice', voiceWait: 'Listening... speak calmly',
+          voiceNo: 'Voice input unavailable in this browser.', voiceErr: 'Please check microphone permissions.',
+          metrics: { pain: 'Overall Pain', fatigue: 'Fatigue', stress: 'Stress', reflux: 'Reflux / Heartburn', lowerGi: 'Lower GI', sicca: 'Dryness (Eyes/Mouth)' },
+          dysph: 'Difficulty swallowing / food sticking today',
+          notesPh: 'Daily notes or dictate by voice...', saveChk: 'Save Daily Check-In', hist: 'Recent Check-Ins', empty: 'No check-ins yet.',
+        },
+        rep: {
+          title: 'Doctor Visit, BP & SOS Card',
+          sub: 'Compile a clean rheumatologist summary, watch BP for SRC, and keep your SOS card ready.',
+          period: 'Period:', periods: { '7': '7 days', '30': '30 days', '0': 'All time' },
+          hideEx: 'Hide examples in summary',
+          printRep: 'Print Report', printSos: 'Print SOS Only', copy: 'Copy Text', openSos: 'Open SOS',
+          erTitle: 'Emergency Medical & Dental Alert Card (SOS)', erBadge: 'SYSTEMIC SCLEROSIS',
+          erAlerts: [
+            'PULSE OXIMETRY: Cold fingers/Raynaud’s cause falsely low SpO2. Use forehead or earlobe probe.',
+            'BP CUFF SAFETY: Avoid digital finger cuff devices (vasospasm risk). Use standard upper-arm cuff.',
+            'AIRWAY / DENTAL: Possible microstomia (limited mouth opening) & high reflux/aspiration risk.',
+            'RENAL CRISIS (SRC): Sudden hypertension + headache/vision changes = emergency (immediate ACE-inhibitor protocol).',
+            'WARMTH & EYES: Cold rooms & cold IV fluids trigger severe vasospasm. Lubricate dry eyes during anesthesia.',
+          ],
+          erLine: 'EMERGENCY: 112 (EU/Portugal) / 911 · SNS 24 (PT): 808 24 24 24',
+          sumTitle: 'Clinical Visit Summary',
+          s1: "1. Raynaud's Phenomenon", s2: '2. Digital Ulcers & Skin', s3: '3. Blood Pressure & Meds',
+          s4: '4. Physio & Mouth Opening', s5: '5. Pulmonary & Walk', s6: '6. Weekly Impact (10 Domains)', s7: '7. Suggested Discussion Prompts',
+          noQ: 'No automatic prompts for this window.',
+          sumDisc: 'Informational summary generated by ScleroCare v5 from patient-reported data — not a medical diagnosis.',
+          bpTitle: 'Blood Pressure & Renal Crisis (SRC) Watch',
+          bpSub: 'Sudden spikes (≥140/90 or +30/+15 above usual baseline) require urgent evaluation.',
+          sys: 'Systolic (Top)', dia: 'Diastolic (Bottom)', saveBp: 'Save BP', noBp: 'No BP readings logged.',
+          bpHigh: 'BP ALERT: High value or significant jump above baseline! Contact your rheumatologist today (or call 112/911 if headache/vision changes).',
+          bpSteroid: 'Extra vigilance: taking corticosteroids — regular home BP monitoring is recommended.',
+          errBp: 'Enter valid values (Top 40–300, Bottom 30–200, and Top higher than Bottom).',
+          impTitle: 'Weekly Impact Snapshot (10 Domains)',
+          impSub: 'Informal 0–10 self-rating inspired by EULAR ScleroID domains (not an official scored instrument).',
+          domains: { raynauds: "Raynaud's", handFn: 'Hands', upperGi: 'Reflux', lowerGi: 'Lower GI', pain: 'Pain', fatigue: 'Fatigue', breath: 'Breathing', ulcers: 'Ulcers', mobility: 'Mobility', activities: 'Daily Life' },
+          profTitle: 'Patient Profile (Stored Locally Only)',
+          pName: 'Name', pSub: 'Subtype', pDoc: 'Rheumatologist / Phone', pEm: 'Emergency Contact', pAll: 'Allergies',
+          pBSys: 'Usual Sys BP', pBDia: 'Usual Dia BP', pSter: 'Taking corticosteroids (e.g., prednisolone)?', yes: 'Yes', no: 'No',
+          resTitle: 'Portugal Support Resources',
+          resList: [
+            ['Emergency Services', '112 (24h free — Portugal & EU)'],
+            ['SNS 24 Health Line', '808 24 24 24 (24h clinical guidance)'],
+            ['APDE — Portuguese Scleroderma Association', '(+351) 961 289 627 · associacao.apde@gmail.com'],
+          ],
+          exportBtn: 'Export JSON', importBtn: 'Import JSON', loadExBtn: 'Reload Examples', resetBtn: 'Clear All',
+          resetAsk: 'Are you sure? This erases all local records (both examples and real entries) on this device.',
+          loadAsk: 'Reload demo examples without deleting your real records?',
+          confirmYes: 'Confirm', cancel: 'Cancel',
+        },
+        flags: {
+          title: 'Scleroderma Red-Flag Reference',
+          sub: 'Contact your rheumatologist urgently, SNS 24 (808 24 24 24 in PT), or call 112 / 911 for:',
+          banner: 'Chest pain, sudden breathlessness, fainting, or blurred vision with high BP: call 112 / 911 immediately.',
+          items: [
+            ['Scleroderma Renal Crisis (SRC)', 'Sudden BP spike (≥140/90 or +30/+15 above baseline), severe headache, blurred vision, or low urine output.'],
+            ['Digital Ischemia / Infection', 'White/purple finger not recovering with warming, severe pain, pus, spreading redness, or warmth.'],
+            ['Pulmonary / Cardiac Warning', 'Worsening shortness of breath, persistent dry cough, ankle swelling, dizziness, or chest tightness.'],
+            ['Severe GI Warning', 'Unable to swallow liquids, vomiting blood, or rapid unintended weight loss.'],
+          ],
+        },
+        toast: {
+          exCleared: 'Examples cleared! Your real records were kept safe.',
+          exLoaded: 'Demo examples loaded (marked as EXAMPLE).',
+          exFilled: 'Form filled with an example — tweak and save!',
+          saved: 'Entry saved.', discarded: 'Discarded.', rcs: "Today's RCS saved.",
+          session: 'Physiotherapy session logged!', mealDone: 'Post-meal upright window complete!',
+          walkDone: '6 minutes reached! Rest comfortably and log how you feel.',
+          copied: 'Summary copied!', copyFail: 'Could not copy automatically.',
+          exported: 'JSON backup exported.', imported: 'Data imported successfully.', importErr: 'Invalid JSON file (max 5 MB).',
+          resetDone: 'All local data cleared.',
+        },
+      },
+    };
+
+    // =========================================================================
+    // 4. GUIDED PHYSIOTHERAPY ROUTINES (HAND, MOUTH, BREATHING)
+    // =========================================================================
+    const ROUTINES = {
+      hand: [
+        { dur: 20, reps: 3, pt: ['Alongamento de Oração Suave', 'Junte as palmas à frente do peito com os dedos para cima. Desça lentamente até sentir alongamento ligeiro nos pulsos e dedos.'], en: ['Gentle Prayer Stretch', 'Press palms softly together in front of your chest, fingers up. Lower slowly until you feel a mild wrist and finger stretch.'] },
+        { dur: 18, reps: 3, pt: ['Deslizamento de Tendão (Mesa)', 'Mantenha os dedos direitos e dobre apenas os nós maiores a 90 graus como uma mesa plana. Mantenha suavemente e estique.'], en: ['Tabletop Tendon Glide', 'Hold fingers straight, bend only the large knuckles to 90 degrees like a tabletop. Hold gently, then straighten.'] },
+        { dur: 15, reps: 3, pt: ['Leque na Toalha Morna', 'Apoie a palma numa toalha morna sobre a mesa. Afaste suavemente os cinco dedos sem dor. Mantenha e relaxe.'], en: ['Warm Towel Finger Fan', 'Rest palm flat on a warm towel. Spread all five fingers comfortably wide without pain. Hold, then relax.'] },
+        { dur: 20, reps: 2, pt: ['Toque Polegar a Cada Dedo', 'Toque devagar com o polegar no indicador, médio, anelar e mindinho formando um "O" suave.'], en: ['Thumb-to-Finger "O" Touches', 'Slowly touch your thumb tip to index, middle, ring, and pinky fingers forming a gentle "O".'] },
+      ],
+      mouth: [
+        { dur: 15, reps: 3, pt: ['Alongamento em "O" Suave', 'Projete os lábios à frente em "O" redondo abrindo confortavelmente o maxilar sem forçar.'], en: ['Gentle "O" Stretch', 'Pucker lips forward into a round "O" while opening the jaw comfortably without straining.'] },
+        { dur: 15, reps: 3, pt: ['Sorriso Amplo em "I"', 'Afaste suavemente os cantos da boca para os lados como ao dizer "Iii", sentindo tensão ligeira nas bochechas.'], en: ['Wide "E" Smile', 'Draw mouth corners gently outward as if saying "Eee", feeling a mild cheek stretch.'] },
+        { dur: 20, reps: 2, pt: ['Alongamento Assistido das Comissuras', 'Com dedos limpos e mornos, apoie os indicadores nos cantos da boca e estire ligeiramente para fora sem dor.'], en: ['Assisted Corner Stretch', 'With clean warm fingers, hook both index fingers gently at mouth corners and widen slightly without pain.'] },
+        { dur: 15, reps: 2, pt: ['Bochechas Cheias de Ar', 'Feche os lábios suavemente e encha as bochechas de ar, passando-o devagar de um lado para o outro.'], en: ['Gentle Cheek Puff', 'Close lips softly, puff both cheeks with air, and shift it slowly side to side.'] },
+      ],
+      breathing: [
+        { dur: 30, reps: 3, pt: ['Respiração Diafragmática Calma', 'Inspire pelo nariz durante 4s deixando a barriga subir; expire devagar pela boca durante 6s.'], en: ['Calm Belly Breathing', 'Inhale gently through your nose for 4s letting your belly rise; exhale slowly for 6s.'] },
+        { dur: 25, reps: 3, pt: ['Lábios Semicerrados', 'Inspire pelo nariz (2s) e sopre suavemente como se arrefecesse sopa quente (4–5s).'], en: ['Pursed-Lip Breathing', 'Inhale through your nose (2s) and blow softly as if cooling warm soup (4–5s).'] },
+        { dur: 20, reps: 2, pt: ['Abertura Torácica e Ombros', 'Enquanto inspira, rode suavemente os ombros para trás e para baixo para abrir o peito.'], en: ['Chest Opening Shoulder Rolls', 'As you inhale, softly roll shoulders back and down to open the rib cage.'] },
+      ],
+    };
+
+    const HAND_DIGITS = [
+      { id: 'L-Pinky', side: 'L', key: 'Pinky', x: 34, y: 74 },
+      { id: 'L-Ring', side: 'L', key: 'Ring', x: 64, y: 42 },
+      { id: 'L-Middle', side: 'L', key: 'Middle', x: 96, y: 30 },
+      { id: 'L-Index', side: 'L', key: 'Index', x: 128, y: 44 },
+      { id: 'L-Thumb', side: 'L', key: 'Thumb', x: 158, y: 112 },
+      { id: 'R-Thumb', side: 'R', key: 'Thumb', x: 242, y: 112 },
+      { id: 'R-Index', side: 'R', key: 'Index', x: 272, y: 44 },
+      { id: 'R-Middle', side: 'R', key: 'Middle', x: 304, y: 30 },
+      { id: 'R-Ring', side: 'R', key: 'Ring', x: 336, y: 42 },
+      { id: 'R-Pinky', side: 'R', key: 'Pinky', x: 366, y: 74 },
+    ];
+
+    // =========================================================================
+    // 5. EXAMPLE DATA (PER-ITEM isExample: true) & SCHEMA HYDRATION
+    // =========================================================================
+    const makeSampleData = () => ({
+      profile: { isExample: true, name: 'João Mendes', subtypeKey: 'limited', doctor: 'Dra. Ana Ferreira — Reumatologia', emergencyContact: 'Maria Mendes (+351 910 000 000)', allergies: 'Nenhuma conhecida', baselineSys: '118', baselineDia: '74', onSteroids: false },
+      raynaudLogs: [
+        { id: 'ex-r1', isExample: true, date: getLocalDate(-5), time: '08:15', durationMin: 12, phases: { white: true, blue: true, red: true }, asymmetric: false, triggerKey: 'morning', severity: 5, notes: 'Mão esquerda demorou mais a aquecer.' },
+        { id: 'ex-r2', isExample: true, date: getLocalDate(-3), time: '14:20', durationMin: 8, phases: { white: true, blue: false, red: true }, asymmetric: false, triggerKey: 'fridge', severity: 3, notes: 'Aqueceu bem com água morna.' },
+        { id: 'ex-r3', isExample: true, date: getLocalDate(-1), time: '18:40', durationMin: 14, phases: { white: true, blue: true, red: false }, asymmetric: false, triggerKey: 'ac', severity: 5, notes: 'Supermercado com ar condicionado forte.' },
+      ],
+      rcsByDate: { [getLocalDate(-5)]: { v: 5, isExample: true }, [getLocalDate(-3)]: { v: 3, isExample: true }, [getLocalDate(-1)]: { v: 4, isExample: true } },
+      ulcers: [
+        { id: 'ex-u1', isExample: true, digit: 'R-Index', lesionType: 'ulcer', status: 'healing', diameterMm: 3, pain: 4, infectionSigns: { redness: false, warmth: false, drainage: false, throbbing: false }, careNote: 'Penso não aderente trocado após limpeza suave.', updatedAt: getLocalDate(-1), history: [{ date: getLocalDate(-9), diameterMm: 6 }, { date: getLocalDate(-1), diameterMm: 3 }] },
+        { id: 'ex-u2', isExample: true, digit: 'L-Middle', lesionType: 'pitting', status: 'active', diameterMm: 2, pain: 2, infectionSigns: { redness: false, warmth: false, drainage: false, throbbing: false }, careNote: 'Proteger com creme espesso e evitar frio.', updatedAt: getLocalDate(-3), history: [{ date: getLocalDate(-3), diameterMm: 2 }] },
+      ],
+      skinStiffness: { isExample: true, hands: 2, forearms: 1, face: 1, chest: 0, feet: 1 },
+      meds: [
+        { id: 'ex-m1', isExample: true, name: 'Omeprazol 20 mg', timingKey: 'before_bf' },
+        { id: 'ex-m2', isExample: true, name: 'Nifedipina LP 30 mg', timingKey: 'morning' },
+      ],
+      medLogsByDate: { [getLocalDate(0)]: { 'ex-m1': true } },
+      bpLogs: [
+        { id: 'ex-bp1', isExample: true, date: getLocalDate(-12), time: '09:00', sys: 118, dia: 74 },
+        { id: 'ex-bp2', isExample: true, date: getLocalDate(-5), time: '09:10', sys: 122, dia: 76 },
+        { id: 'ex-bp3', isExample: true, date: getLocalDate(-1), time: '08:50', sys: 119, dia: 75 },
+      ],
+      physioSessions: [
+        { id: 'ex-ps1', isExample: true, date: getLocalDate(-3), type: 'hand' },
+        { id: 'ex-ps2', isExample: true, date: getLocalDate(-1), type: 'mouth' },
+      ],
+      apertureLogs: [
+        { id: 'ex-a1', isExample: true, date: getLocalDate(-21), mm: 33 },
+        { id: 'ex-a2', isExample: true, date: getLocalDate(-10), mm: 35 },
+        { id: 'ex-a3', isExample: true, date: getLocalDate(-2), mm: 36 },
+      ],
+      dailyCheckins: [
+        { id: 'ex-dc1', isExample: true, date: getLocalDate(-1), pain: 3, fatigue: 4, stress: 2, reflux: 2, lowerGi: 1, sicca: 3, dysphagia: false, notes: 'Boa disposição após alongamentos com as mãos mornas.' },
+      ],
+      pulmonaryLogs: [
+        { id: 'ex-pul1', isExample: true, date: getLocalDate(-5), durationMin: 6, distanceM: 340, borg: 2, spo2Rest: 97, spo2Post: 96, handTemp: 'warm', symptoms: { dryCough: false, ankleSwelling: false, dizziness: false, chestDiscomfort: false }, notes: 'Caminhada calma em terreno plano.' },
+        { id: 'ex-pul2', isExample: true, date: getLocalDate(-1), durationMin: 5, distanceM: 300, borg: 3, spo2Rest: 97, spo2Post: 96, handTemp: 'warm', symptoms: { dryCough: true, ankleSwelling: false, dizziness: false, chestDiscomfort: false }, notes: 'Ligeira tosse seca ao ar fresco; parou aos 5 min por conforto.' },
+      ],
+      impactScores: { isExample: true, raynauds: 4, handFn: 3, upperGi: 2, lowerGi: 1, pain: 3, fatigue: 4, breath: 2, ulcers: 3, mobility: 2, activities: 3 },
+    });
+
+    const makeEmptyData = () => ({
+      profile: { isExample: false, name: '', subtypeKey: 'unspecified', doctor: '', emergencyContact: '', allergies: '', baselineSys: '', baselineDia: '', onSteroids: false },
+      raynaudLogs: [], rcsByDate: {}, ulcers: [],
+      skinStiffness: { isExample: false, hands: 0, forearms: 0, face: 0, chest: 0, feet: 0 },
+      meds: [], medLogsByDate: {}, bpLogs: [], physioSessions: [], apertureLogs: [], dailyCheckins: [], pulmonaryLogs: [],
+      impactScores: { isExample: false, raynauds: 0, handFn: 0, upperGi: 0, lowerGi: 0, pain: 0, fatigue: 0, breath: 0, ulcers: 0, mobility: 0, activities: 0 },
+    });
+
+    const hydrate = (raw) => {
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return makeSampleData();
+      const arr = (x) => (Array.isArray(x) ? x : []);
+      const obj = (x, def) => (x && typeof x === 'object' && !Array.isArray(x) ? { ...def, ...x } : { ...def });
+      const wasSample = Boolean(raw.isSampleData);
+      const em = makeEmptyData();
+      const rcs = {};
+      if (raw.rcsByDate && typeof raw.rcsByDate === 'object') {
+        Object.entries(raw.rcsByDate).forEach(([k, val]) => {
+          if (val && typeof val === 'object') rcs[k] = { v: clamp(val.v, 0, 10, 0), isExample: Boolean(val.isExample) };
+          else if (Number.isFinite(Number(val))) rcs[k] = { v: clamp(val, 0, 10, 0), isExample: wasSample };
+        });
+      }
+      const medLogs = raw.medLogsByDate && typeof raw.medLogsByDate === 'object' ? { ...raw.medLogsByDate } : {};
+      if (!raw.medLogsByDate && Array.isArray(raw.meds)) {
+        const tm = {};
+        raw.meds.forEach((m) => { if (m && m.id && m.taken) tm[String(m.id)] = true; });
+        if (Object.keys(tm).length) medLogs[getLocalDate(0)] = tm;
+      }
+      return {
+        profile: obj(raw.profile, em.profile),
+        raynaudLogs: arr(raw.raynaudLogs).filter((x) => x && typeof x === 'object').map((l) => ({
+          id: String(l.id || uid('r')), isExample: l.isExample !== undefined ? Boolean(l.isExample) : wasSample,
+          date: String(l.date || getLocalDate(0)).slice(0, 10), time: String(l.time || '00:00').slice(0, 5),
+          durationMin: clamp(l.durationMin, 1, 360, 1), phases: obj(l.phases, { white: false, blue: false, red: false }),
+          asymmetric: Boolean(l.asymmetric), triggerKey: l.triggerKey || 'cold_air', trigger: l.trigger || '',
+          severity: clamp(l.severity, 0, 10, 0), notes: String(l.notes || '').slice(0, 800),
+        })),
+        rcsByDate: rcs,
+        ulcers: arr(raw.ulcers).filter((x) => x && x.digit).map((u) => ({
+          id: String(u.id || uid('u')), isExample: u.isExample !== undefined ? Boolean(u.isExample) : wasSample,
+          digit: String(u.digit), lesionType: ['ulcer', 'pitting', 'calcinosis'].includes(u.lesionType) ? u.lesionType : 'ulcer',
+          status: ['new', 'active', 'healing', 'healed'].includes(u.status) ? u.status : 'active',
+          diameterMm: u.diameterMm == null || u.diameterMm === '' ? null : clamp(u.diameterMm, 0, 60, null),
+          pain: clamp(u.pain, 0, 10, 0), infectionSigns: obj(u.infectionSigns, { redness: false, warmth: false, drainage: false, throbbing: false }),
+          careNote: String(u.careNote || '').slice(0, 800), updatedAt: String(u.updatedAt || getLocalDate(0)).slice(0, 10),
+          history: arr(u.history).slice(-10),
+        })),
+        skinStiffness: obj(raw.skinStiffness, em.skinStiffness),
+        meds: arr(raw.meds).filter((m) => m && m.name).map((m) => ({
+          id: String(m.id || uid('m')), isExample: m.isExample !== undefined ? Boolean(m.isExample) : wasSample,
+          name: String(m.name).slice(0, 120), timingKey: m.timingKey || 'morning', timing: m.timing || '',
+        })),
+        medLogsByDate: medLogs,
+        bpLogs: arr(raw.bpLogs).filter((b) => b && typeof b === 'object').map((b) => ({
+          id: String(b.id || uid('bp')), isExample: b.isExample !== undefined ? Boolean(b.isExample) : wasSample,
+          date: String(b.date || getLocalDate(0)).slice(0, 10), time: String(b.time || '00:00').slice(0, 5),
+          sys: clamp(b.sys, 40, 300, 120), dia: clamp(b.dia, 30, 200, 80),
+        })),
+        physioSessions: arr(raw.physioSessions).filter((s) => s && typeof s === 'object').map((s) => ({
+          id: String(s.id || uid('ps')), isExample: s.isExample !== undefined ? Boolean(s.isExample) : wasSample,
+          date: String(s.date || getLocalDate(0)).slice(0, 10), type: s.type || 'hand',
+        })),
+        apertureLogs: arr(raw.apertureLogs).filter((a) => a && Number.isFinite(Number(a.mm))).map((a) => ({
+          id: String(a.id || uid('a')), isExample: a.isExample !== undefined ? Boolean(a.isExample) : wasSample,
+          date: String(a.date || getLocalDate(0)).slice(0, 10), mm: clamp(a.mm, 5, 80, 35),
+        })),
+        dailyCheckins: arr(raw.dailyCheckins).filter((c) => c && typeof c === 'object').map((c) => ({
+          id: String(c.id || uid('dc')), isExample: c.isExample !== undefined ? Boolean(c.isExample) : wasSample,
+          date: String(c.date || getLocalDate(0)).slice(0, 10),
+          pain: clamp(c.pain, 0, 10, 0), fatigue: clamp(c.fatigue, 0, 10, 0), stress: clamp(c.stress, 0, 10, 0),
+          reflux: clamp(c.reflux, 0, 10, 0), lowerGi: clamp(c.lowerGi, 0, 10, 0), sicca: clamp(c.sicca, 0, 10, 0),
+          dysphagia: Boolean(c.dysphagia), notes: String(c.notes || '').slice(0, 800),
+        })),
+        pulmonaryLogs: arr(raw.pulmonaryLogs).filter((p) => p && typeof p === 'object').map((p) => ({
+          id: String(p.id || uid('pul')), isExample: p.isExample !== undefined ? Boolean(p.isExample) : wasSample,
+          date: String(p.date || getLocalDate(0)).slice(0, 10), durationMin: clamp(p.durationMin, 0, 60, 0),
+          distanceM: p.distanceM == null || p.distanceM === '' ? null : clamp(p.distanceM, 0, 5000, null),
+          borg: clamp(p.borg, 0, 10, 0),
+          spo2Rest: p.spo2Rest == null || p.spo2Rest === '' ? null : clamp(p.spo2Rest, 50, 100, null),
+          spo2Post: p.spo2Post == null || p.spo2Post === '' ? null : clamp(p.spo2Post, 50, 100, null),
+          handTemp: p.handTemp === 'cold' ? 'cold' : 'warm',
+          symptoms: obj(p.symptoms, { dryCough: false, ankleSwelling: false, dizziness: false, chestDiscomfort: false }),
+          notes: String(p.notes || '').slice(0, 800),
+        })),
+        impactScores: obj(raw.impactScores, em.impactScores),
+      };
+    };
+
+    // =========================================================================
+    // 6. APPLICATION STATE
+    // =========================================================================
+    let prefs = (() => {
+      try {
+        const s = JSON.parse(storeGet(PREFS_KEY) || '{}');
+        return { lang: s.lang === 'en' ? 'en' : 'pt', largeTouch: Boolean(s.largeTouch), dark: Boolean(s.dark), sound: s.sound !== false, qsOpen: s.qsOpen !== false, hideExRep: Boolean(s.hideExRep) };
+      } catch { return { lang: 'pt', largeTouch: false, dark: false, sound: true, qsOpen: true, hideExRep: false }; }
+    })();
+
+    let data = (() => {
+      try {
+        const raw = storeGet(DATA_KEY) || LEGACY_KEYS.map(storeGet).find(Boolean);
+        return raw ? hydrate(JSON.parse(raw)) : makeSampleData();
+      } catch { return makeSampleData(); }
+    })();
+
+    let timers = (() => {
+      try {
+        const s = JSON.parse(storeGet(TIMERS_KEY) || '{}');
+        return {
+          rayStart: typeof s.rayStart === 'number' ? s.rayStart : null,
+          mealEnd: typeof s.mealEnd === 'number' ? s.mealEnd : null,
+          walkStart: typeof s.walkStart === 'number' ? s.walkStart : null,
+          walkElapsed: typeof s.walkElapsed === 'number' ? s.walkElapsed : 0,
+          walkPaused: Boolean(s.walkPaused),
+        };
+      } catch { return { rayStart: null, mealEnd: null, walkStart: null, walkElapsed: 0, walkPaused: false }; }
+    })();
+
+    let activeTab = 'overview';
+    let modal = null; // null | 'sos' | 'flags'
+    let reportDays = 30;
+    let ambientTemp = 16;
+    let storageWarn = false;
+    let toast = null;
+    let toastTimer = null;
+    let confirmAct = null; // null | 'reset' | 'loadEx'
+    let openGuides = {};
+    let errors = {};
+
+    // Guided physio state
+    let pGroup = 'hand', pStep = 0, pRep = 1, pRunning = false, pLeft = ROUTINES.hand[0].dur;
+    let pInterval = null, speechRec = null, voiceOn = false;
+    let mealNotified = false, walkNotified = false;
+
+    // Form drafts
+    const drafts = {
+      ray: { date: getLocalDate(0), time: getTimeHM(), durationMin: 10, phases: { white: true, blue: false, red: true }, asymmetric: false, triggerKey: 'cold_air', severity: 4, notes: '' },
+      digit: 'R-Index',
+      ulcer: { lesionType: 'ulcer', status: 'active', diameterMm: '', pain: 3, infectionSigns: { redness: false, warmth: false, drainage: false, throbbing: false }, careNote: '' },
+      lung: { durationMin: 6, distanceM: '', borg: 2, spo2Rest: '', spo2Post: '', handTemp: 'warm', symptoms: { dryCough: false, ankleSwelling: false, dizziness: false, chestDiscomfort: false }, notes: '' },
+      aperture: '',
+      medName: '', medTiming: 'before_bf',
+      chk: { pain: 2, fatigue: 3, stress: 2, reflux: 1, lowerGi: 1, sicca: 2, dysphagia: false, notes: '' },
+      bp: { sys: '', dia: '' },
+    };
+
+    const savePrefs = () => storeSet(PREFS_KEY, JSON.stringify(prefs));
+    const saveTimers = () => storeSet(TIMERS_KEY, JSON.stringify(timers));
+    const saveData = () => { storageWarn = !storeSet(DATA_KEY, JSON.stringify(data)); };
+
+    const showToast = (msg, undoFn = null) => {
+      if (toastTimer) clearTimeout(toastTimer);
+      toast = { msg, undoFn };
+      renderToast();
+      toastTimer = setTimeout(() => { toast = null; renderToast(); }, undoFn ? 6500 : 3500);
+    };
+
+    const renderToast = () => {
+      const slot = document.getElementById('toast-slot');
+      if (!slot) return;
+      if (!toast) { slot.innerHTML = ''; return; }
+      const t = T[prefs.lang];
+      slot.innerHTML = `
+        <div role="status" aria-live="polite" class="no-print toast-anim fixed top-4 right-4 z-[60] max-w-sm px-4 py-3 rounded-2xl shadow-2xl bg-slate-900 text-white border border-slate-700 text-sm font-semibold flex items-center justify-between gap-3">
+          <span>${esc(toast.msg)}</span>
+          ${toast.undoFn ? `<button type="button" data-action="undo-del" class="shrink-0 px-3 py-1 rounded-xl bg-amber-400 text-slate-950 font-black text-xs">${esc(t.ctrl.undo)}</button>` : ''}
+        </div>`;
+    };
+
+    // =========================================================================
+    // 7. EXAMPLE HELPERS & CLINICAL METRICS
+    // =========================================================================
+    const hasAnyExample = () => {
+      const arrays = [data.raynaudLogs, data.ulcers, data.meds, data.bpLogs, data.physioSessions, data.apertureLogs, data.dailyCheckins, data.pulmonaryLogs];
+      return Boolean(
+        data.profile.isExample || data.skinStiffness.isExample || data.impactScores.isExample ||
+        arrays.some((a) => a.some((x) => x.isExample)) ||
+        Object.values(data.rcsByDate).some((x) => x && x.isExample)
+      );
+    };
+
+    const hasRealData = () => {
+      const arrays = [data.raynaudLogs, data.ulcers, data.meds, data.bpLogs, data.physioSessions, data.apertureLogs, data.dailyCheckins, data.pulmonaryLogs];
+      return Boolean(
+        (!data.profile.isExample && (data.profile.name || data.profile.doctor)) ||
+        arrays.some((a) => a.some((x) => !x.isExample)) ||
+        Object.values(data.rcsByDate).some((x) => x && !x.isExample)
+      );
+    };
+
+    const clearExamplesOnly = () => {
+      const em = makeEmptyData();
+      if (data.profile.isExample) data.profile = em.profile;
+      if (data.skinStiffness.isExample) data.skinStiffness = em.skinStiffness;
+      if (data.impactScores.isExample) data.impactScores = em.impactScores;
+      ['raynaudLogs', 'ulcers', 'meds', 'bpLogs', 'physioSessions', 'apertureLogs', 'dailyCheckins', 'pulmonaryLogs'].forEach((k) => {
+        data[k] = data[k].filter((x) => !x.isExample);
+      });
+      Object.keys(data.rcsByDate).forEach((d) => { if (data.rcsByDate[d] && data.rcsByDate[d].isExample) delete data.rcsByDate[d]; });
+      saveData();
+      showToast(T[prefs.lang].toast.exCleared);
+      render();
+    };
+
+    const loadExamplesSafely = () => {
+      const sm = makeSampleData();
+      if (!data.profile.name) data.profile = sm.profile;
+      if (!hasRealData()) { data.skinStiffness = sm.skinStiffness; data.impactScores = sm.impactScores; }
+      ['raynaudLogs', 'ulcers', 'meds', 'bpLogs', 'physioSessions', 'apertureLogs', 'dailyCheckins', 'pulmonaryLogs'].forEach((k) => {
+        const real = data[k].filter((x) => !x.isExample);
+        data[k] = [...real, ...sm[k]];
+      });
+      Object.entries(sm.rcsByDate).forEach(([d, val]) => { if (!data.rcsByDate[d]) data.rcsByDate[d] = val; });
+      confirmAct = null;
+      saveData();
+      showToast(T[prefs.lang].toast.exLoaded);
+      render();
+    };
+
+    const isBpAlert = (bp) => {
+      if (!bp) return false;
+      const bs = Number(data.profile.baselineSys) || 0, bd = Number(data.profile.baselineDia) || 0;
+      return bp.sys >= 140 || bp.dia >= 90 || (bs > 0 && bp.sys - bs >= 30) || (bd > 0 && bp.dia - bd >= 15);
+    };
+
+    const exBadge = (show) => show ? `<span class="example-badge">${esc(T[prefs.lang].exBadge)}</span>` : '';
+    const statusCol = (st, inf) => inf ? '#DC2626' : (st === 'new' || st === 'active') ? '#D97706' : st === 'healing' ? '#0284C7' : '#059669';
+
+    // Theme helpers (explicit Light/Dark tokens)
+    const th = () => prefs.dark ? {
+      body: 'bg-[#0B1120] text-slate-100',
+      hdr: 'bg-[#0B1120]/95 border-slate-800',
+      card: 'bg-[#111827] border-slate-800',
+      sub: 'bg-slate-800/75 border-slate-700',
+      inp: 'bg-slate-800 border-slate-700 text-slate-100 placeholder-slate-400',
+      muted: 'text-slate-400',
+      div: 'border-slate-800',
+      amber: 'border-amber-800 bg-amber-950/40 text-amber-100',
+      red: 'border-red-900 bg-red-950/45 text-red-100',
+      sky: 'border-sky-800 bg-sky-950/40 text-sky-100',
+      teal: 'border-teal-800 bg-teal-950/40 text-teal-100',
+    } : {
+      body: 'bg-[#F4F7F6] text-slate-900',
+      hdr: 'bg-white/95 border-slate-200',
+      card: 'bg-white border-slate-200/90 shadow-sm',
+      sub: 'bg-slate-50 border-slate-200',
+      inp: 'bg-slate-50 border-slate-300 text-slate-900 placeholder-slate-400',
+      muted: 'text-slate-500',
+      div: 'border-slate-200',
+      amber: 'border-amber-300 bg-amber-50 text-amber-950',
+      red: 'border-red-200 bg-red-50 text-red-950',
+      sky: 'border-sky-200 bg-sky-50 text-sky-950',
+      teal: 'border-teal-200 bg-teal-50 text-teal-950',
+    };
+
+    // =========================================================================
+    // 8. SHARED UI & SVG CHART RENDERERS
+    // =========================================================================
+    const renderScale = (id, val, color = 'teal') => {
+      const c = th();
+      const act = { teal: 'bg-teal-700 text-white border-teal-700', amber: 'bg-amber-600 text-white border-amber-600', rose: 'bg-rose-600 text-white border-rose-600' }[color];
+      return `<div class="grid grid-cols-6 sm:grid-cols-11 gap-1.5" role="radiogroup">${Array.from({ length: 11 }, (_, n) => {
+        const sel = val === n;
+        return `<button type="button" role="radio" aria-checked="${sel}" data-action="scale" data-scale="${id}" data-val="${n}" class="${prefs.largeTouch ? 'min-h-[48px] text-base' : 'min-h-[38px] text-sm'} rounded-xl border font-bold tabular-nums transition ${sel ? act : c.sub}">${n}</button>`;
+      }).join('')}</div>`;
+    };
+
+    const renderGuide = (key, steps) => {
+      const c = th(), t = T[prefs.lang], open = Boolean(openGuides[key]);
+      return `
+        <div class="rounded-2xl border p-3.5 ${c.sky}">
+          <button type="button" data-action="toggle-guide" data-guide="${key}" class="w-full flex items-center justify-between gap-2 text-xs sm:text-sm font-bold text-left">
+            <span class="flex items-center gap-2">${ic('help', 16)} ${esc(t.howToBtn)}</span>
+            <span>${open ? '▲' : '▼'}</span>
+          </button>
+          ${open ? `<ul class="mt-2.5 space-y-1 text-xs leading-relaxed">${steps.map((s) => `<li>${esc(s)}</li>`).join('')}</ul>` : ''}
+        </div>`;
+    };
+
+    const renderRayChart = () => {
+      const days = Array.from({ length: 7 }, (_, i) => {
+        const d = getLocalDate(i - 6);
+        return { d, lbl: fmtDay(d, prefs.lang), n: data.raynaudLogs.filter((l) => l.date === d).length };
+      });
+      const max = Math.max(2, ...days.map((x) => x.n));
+      return `<svg viewBox="0 0 360 116" class="w-full h-32" role="img" aria-label="Raynaud 7d">${days.map((x, i) => {
+        const bh = (x.n / max) * 64, px = 18 + i * 48, py = 82 - bh;
+        return `<rect x="${px}" y="18" width="30" height="64" rx="7" fill="${prefs.dark ? '#1E293B' : '#F1F5F9'}"/>
+          ${x.n > 0 ? `<rect x="${px}" y="${py}" width="30" height="${Math.max(8, bh)}" rx="7" fill="#D97706"/>` : ''}
+          <text x="${px + 15}" y="${x.n > 0 ? py - 4 : 76}" text-anchor="middle" font-size="10" font-weight="700" fill="${prefs.dark ? '#E2E8F0' : '#334155'}">${x.n}</text>
+          <text x="${px + 15}" y="102" text-anchor="middle" font-size="10" font-weight="600" fill="${prefs.dark ? '#94A3B8' : '#64748B'}">${esc(x.lbl)}</text>`;
+      }).join('')}</svg>`;
+    };
+
+    const renderApertureChart = () => {
+      const list = [...data.apertureLogs].sort((a, b) => a.date.localeCompare(b.date)).slice(-8);
+      if (!list.length) return '';
+      const w = 360, h = 116, px = 28;
+      const lo = Math.min(25, ...list.map((l) => l.mm)), hi = Math.max(46, ...list.map((l) => l.mm));
+      const yOf = (v) => h - 22 - ((v - lo) / (hi - lo || 1)) * (h - 40);
+      const xOf = (i) => list.length === 1 ? w / 2 : px + (i * (w - px * 2)) / (list.length - 1);
+      const pts = list.map((l, i) => `${xOf(i)},${yOf(l.mm)}`).join(' ');
+      const ty = yOf(35);
+      return `<svg viewBox="0 0 ${w} ${h}" class="w-full h-32" role="img" aria-label="Aperture trend">
+        <line x1="16" x2="${w - 16}" y1="${ty}" y2="${ty}" stroke="#10B981" stroke-dasharray="4 4" stroke-width="1.5"/>
+        <text x="${w - 18}" y="${ty - 4}" text-anchor="end" font-size="9" font-weight="700" fill="#10B981">35 mm</text>
+        ${list.length > 1 ? `<polyline fill="none" stroke="#0F766E" stroke-width="2.5" points="${pts}"/>` : ''}
+        ${list.map((l, i) => `<circle cx="${xOf(i)}" cy="${yOf(l.mm)}" r="4.5" fill="${l.isExample ? '#D97706' : '#0D9488'}"/>
+          <text x="${xOf(i)}" y="${yOf(l.mm) - 8}" text-anchor="middle" font-size="9.5" font-weight="700" fill="${prefs.dark ? '#5EEAD4' : '#0F766E'}">${l.mm}</text>
+          <text x="${xOf(i)}" y="${h - 5}" text-anchor="middle" font-size="8.5" fill="${prefs.dark ? '#94A3B8' : '#64748B'}">${esc(l.date.slice(5))}</text>`).join('')}
+      </svg>`;
+    };
+
+    const renderLungChart = () => {
+      const list = [...data.pulmonaryLogs].sort((a, b) => a.date.localeCompare(b.date)).slice(-8);
+      if (!list.length) return '';
+      const w = 380, h = 122, px = 28;
+      const xOf = (i) => list.length === 1 ? w / 2 : px + (i * (w - px * 2)) / (list.length - 1);
+      const yB = (v) => h - 18 - ((v || 0) / 10) * (h - 34);
+      const pts = list.map((l, i) => `${xOf(i)},${yB(l.borg)}`).join(' ');
+      return `<svg viewBox="0 0 ${w} ${h + 18}" class="w-full h-36" role="img" aria-label="Pulmonary trend">
+        ${list.map((l, i) => {
+          const bh = (Math.min(6, l.durationMin || 0) / 6) * (h - 38);
+          return `<rect x="${xOf(i) - 10}" y="${h - 18 - bh}" width="20" height="${Math.max(3, bh)}" rx="5" fill="#38BDF8" opacity="0.55"/>
+            <text x="${xOf(i)}" y="${h + 6}" text-anchor="middle" font-size="9" fill="${prefs.dark ? '#94A3B8' : '#64748B'}">${esc(l.date.slice(5))}</text>`;
+        }).join('')}
+        ${list.length > 1 ? `<polyline fill="none" stroke="#F43F5E" stroke-width="2.5" points="${pts}"/>` : ''}
+        ${list.map((l, i) => `<circle cx="${xOf(i)}" cy="${yB(l.borg)}" r="4.5" fill="#F43F5E"/>
+          <text x="${xOf(i)}" y="${yB(l.borg) - 7}" text-anchor="middle" font-size="9.5" font-weight="700" fill="${prefs.dark ? '#FDA4AF' : '#BE123C'}">${l.borg}</text>`).join('')}
+      </svg>`;
+    };
+
+    const renderBpChart = () => {
+      const list = [...data.bpLogs].sort((a, b) => a.date.localeCompare(b.date)).slice(-8);
+      if (list.length < 2) return '';
+      const w = 360, h = 110, px = 24;
+      const lo = Math.min(60, ...list.map((l) => l.dia)) - 5, hi = Math.max(150, ...list.map((l) => l.sys)) + 8;
+      const yOf = (v) => h - 20 - ((v - lo) / (hi - lo || 1)) * (h - 34);
+      const xOf = (i) => px + (i * (w - px * 2)) / (list.length - 1);
+      const sPts = list.map((l, i) => `${xOf(i)},${yOf(l.sys)}`).join(' ');
+      const dPts = list.map((l, i) => `${xOf(i)},${yOf(l.dia)}`).join(' ');
+      return `<svg viewBox="0 0 ${w} ${h}" class="w-full h-28" role="img" aria-label="BP trend">
+        <line x1="12" x2="${w - 12}" y1="${yOf(140)}" y2="${yOf(140)}" stroke="#EF4444" stroke-dasharray="3 3"/>
+        <text x="14" y="${yOf(140) - 3}" font-size="8.5" font-weight="700" fill="#EF4444">140</text>
+        <polyline fill="none" stroke="#DC2626" stroke-width="2.2" points="${sPts}"/>
+        <polyline fill="none" stroke="#0284C7" stroke-width="2.2" points="${dPts}"/>
+        ${list.map((l, i) => `<circle cx="${xOf(i)}" cy="${yOf(l.sys)}" r="3.5" fill="#DC2626"/><circle cx="${xOf(i)}" cy="${yOf(l.dia)}" r="3.5" fill="#0284C7"/>
+          <text x="${xOf(i)}" y="${h - 5}" text-anchor="middle" font-size="8" fill="${prefs.dark ? '#94A3B8' : '#64748B'}">${esc(l.date.slice(5))}</text>`).join('')}
+      </svg>`;
+    };
+
+    const renderHandMap = () => {
+      const t = T[prefs.lang].hands, c = th();
+      const latest = {};
+      data.ulcers.forEach((u) => { if (!latest[u.digit]) latest[u.digit] = u; });
+      return `
+        <div class="space-y-4">
+          <svg viewBox="0 0 400 220" class="w-full max-w-lg mx-auto h-auto" role="group" aria-label="${esc(t.title)}">
+            <g fill="${prefs.dark ? '#1E293B' : '#F1F5F9'}" stroke="${prefs.dark ? '#475569' : '#CBD5E1'}" stroke-width="2.5">
+              <path d="M46 196 L32 146 L26 84 C26 70 42 70 44 84 L52 128 L56 46 C56 32 72 32 72 46 L76 116 L88 34 C88 20 104 20 104 34 L106 116 L120 48 C120 34 136 34 136 48 L134 128 L150 110 C162 100 172 114 162 126 L138 164 L132 196 Z"/>
+              <path d="M354 196 L368 146 L374 84 C374 70 358 70 356 84 L348 128 L344 46 C344 32 328 32 328 46 L324 116 L312 34 C312 20 296 20 296 34 L294 116 L280 48 C280 34 264 34 264 48 L266 128 L250 110 C238 100 228 114 238 126 L262 164 L268 196 Z"/>
+            </g>
+            <text x="95" y="213" text-anchor="middle" font-size="11" font-weight="700" fill="${prefs.dark ? '#CBD5E1' : '#475569'}">${esc(t.left)}</text>
+            <text x="305" y="213" text-anchor="middle" font-size="11" font-weight="700" fill="${prefs.dark ? '#CBD5E1' : '#475569'}">${esc(t.right)}</text>
+            ${HAND_DIGITS.map((d) => {
+              const e = latest[d.id], inf = e && Object.values(e.infectionSigns || {}).some(Boolean), sel = drafts.digit === d.id;
+              const lbl = `${d.side === 'L' ? t.left : t.right} — ${t.fingers[d.key]}`;
+              return `<g class="svg-tip cursor-pointer" role="button" tabindex="0" aria-label="${esc(lbl)}" data-action="pick-digit" data-digit="${d.id}">
+                <circle cx="${d.x}" cy="${d.y}" r="${sel ? 14 : 11}" fill="${e ? statusCol(e.status, inf) : sel ? '#0F766E' : prefs.dark ? '#334155' : '#FFFFFF'}" stroke="${sel ? '#0F766E' : prefs.dark ? '#64748B' : '#94A3B8'}" stroke-width="${sel ? 3.5 : 2}"/>
+                ${e ? `<text x="${d.x}" y="${d.y + 3.5}" text-anchor="middle" font-size="9.5" font-weight="900" fill="#FFFFFF">${inf ? '!' : e.isExample ? 'E' : e.status === 'healed' ? '✓' : '•'}</text>` : ''}
+              </g>`;
+            }).join('')}
+          </svg>
+          <div class="grid grid-cols-2 sm:grid-cols-5 gap-2">
+            ${HAND_DIGITS.map((d) => {
+              const e = latest[d.id], inf = e && Object.values(e.infectionSigns || {}).some(Boolean), sel = drafts.digit === d.id;
+              return `<button type="button" data-action="pick-digit" data-digit="${d.id}" class="min-h-[42px] px-2.5 rounded-xl border text-xs font-bold flex items-center justify-between gap-1 ${sel ? 'bg-teal-700 text-white border-teal-700' : c.sub}">
+                <span class="truncate">${d.side}-${esc(t.fingers[d.key].slice(0, 4))}</span>
+                ${e ? `<span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${statusCol(e.status, inf)}"></span>` : ''}
+              </button>`;
+            }).join('')}
+          </div>
+          <div class="flex flex-wrap justify-center gap-3 text-[11px] ${c.muted}">
+            ${t.legend.map(([col, lbl]) => `<span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full inline-block" style="background:${col}"></span>${esc(lbl)}</span>`).join('')}
+            <span><strong>E = ${esc(T[prefs.lang].exBadge)}</strong></span>
+          </div>
+        </div>`;
+    };
+
+    // =========================================================================
+    // 9. REPORT STATS & ER CARD BODY
+    // =========================================================================
+    const getReportStats = () => {
+      const t = T[prefs.lang], hide = prefs.hideExRep;
+      const filt = (list) => list.filter((x) => (!hide || !x.isExample) && inDays(x.date || x.updatedAt, reportDays));
+      const rLogs = filt(data.raynaudLogs);
+      const pLogs = filt(data.pulmonaryLogs);
+      const sess = filt(data.physioSessions);
+      const ulcAll = data.ulcers.filter((u) => !hide || !u.isExample);
+      const activeU = ulcAll.filter((u) => u.status === 'new' || u.status === 'active');
+      const infU = ulcAll.filter((u) => u.status !== 'healed' && Object.values(u.infectionSigns || {}).some(Boolean));
+      const bpAll = data.bpLogs.filter((b) => !hide || !b.isExample);
+      const latestBp = bpAll[0] || null;
+      const bpHigh = isBpAlert(latestBp);
+      const apList = [...data.apertureLogs.filter((a) => !hide || !a.isExample)].sort((a, b) => a.date.localeCompare(b.date));
+      const lastAp = apList[apList.length - 1] || null;
+      const rcsVals = Object.entries(data.rcsByDate).filter(([d, v]) => v && (!hide || !v.isExample) && inDays(d, reportDays)).map(([, v]) => v.v);
+      const avgRayDur = rLogs.length ? Math.round(rLogs.reduce((s, l) => s + l.durationMin, 0) / rLogs.length) : 0;
+      const avgRcs = rcsVals.length ? (rcsVals.reduce((s, v) => s + v, 0) / rcsVals.length).toFixed(1) : '—';
+      const avgBorg = pLogs.length ? (pLogs.reduce((s, l) => s + l.borg, 0) / pLogs.length).toFixed(1) : '—';
+      const wLogs = pLogs.filter((l) => l.durationMin > 0);
+      const avgWalk = wLogs.length ? `${(wLogs.reduce((s, l) => s + l.durationMin, 0) / wLogs.length).toFixed(1)} min` : '—';
+      const relSpo2 = pLogs.find((l) => l.handTemp === 'warm' && (l.spo2Post || l.spo2Rest));
+      const flagged = [...new Set(pLogs.flatMap((l) => Object.entries(l.symptoms || {}).filter(([, v]) => v).map(([k]) => t.lungs.syms[k])))];
+
+      const prompts = [];
+      if (rLogs.length >= 3 && avgRayDur >= 10) prompts.push(prefs.lang === 'pt' ? `Raynaud: ${rLogs.length} episódios (média ${avgRayDur} min) — rever medidas térmicas ou vasodilatador?` : `Raynaud's: ${rLogs.length} episodes (avg ${avgRayDur} min) — review warmth or vasodilator?`);
+      if (rLogs.some((l) => l.asymmetric)) prompts.push(prefs.lang === 'pt' ? 'Episódio assimétrico / ponta escura registado — avaliar perfusão digital.' : 'Asymmetric / persistent dark tip logged — check digital perfusion.');
+      if (infU.length) prompts.push(prefs.lang === 'pt' ? `${infU.length} lesão(ões) com sinais de alerta de infeção — avaliar cuidado de feridas.` : `${infU.length} lesion(s) with infection warning signs — evaluate wound care.`);
+      if (flagged.length) prompts.push(prefs.lang === 'pt' ? `Pulmões: assinalado (${flagged.join(', ')}) — perguntar sobre provas respiratórias / ecocardiograma.` : `Pulmonary: flagged (${flagged.join(', ')}) — ask about PFT / echocardiogram.`);
+      if (bpHigh) prompts.push(prefs.lang === 'pt' ? `TA elevada (${latestBp.sys}/${latestBp.dia} mmHg) — confirmar seguimento renal.` : `Elevated BP (${latestBp.sys}/${latestBp.dia} mmHg) — confirm renal monitoring.`);
+      return { rLogs, pLogs, sess, activeU, infU, latestBp, bpHigh, lastAp, avgRayDur, avgRcs, avgBorg, avgWalk, relSpo2, flagged, prompts };
+    };
+
+    const renderErBody = (isModal = false) => {
+      const t = T[prefs.lang], rp = t.rep, p = data.profile;
+      return `
+        <div class="${isModal ? 'p-3.5 rounded-2xl bg-slate-100 text-slate-900' : ''} grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-xs">
+          <div><span class="opacity-70">${esc(rp.pName)}:</span> <strong>${esc(p.name || '—')}</strong> ${exBadge(p.isExample)}</div>
+          <div><span class="opacity-70">${esc(rp.pSub)}:</span> <strong>${esc(t.subtypes[p.subtypeKey] || t.subtypes.unspecified)}</strong></div>
+          <div><span class="opacity-70">${esc(rp.pEm)}:</span> <strong>${esc(p.emergencyContact || '—')}</strong></div>
+          <div><span class="opacity-70">${esc(rp.pDoc)}:</span> <strong>${esc(p.doctor || '—')}</strong></div>
+          <div><span class="opacity-70">${esc(rp.pAll)}:</span> <strong>${esc(p.allergies || '—')}</strong></div>
+          <div><span class="opacity-70">${esc(rp.pSter)}</span> <strong>${p.onSteroids ? esc(rp.yes) : esc(rp.no)}</strong></div>
+        </div>
+        <ul class="space-y-2 mt-3 text-xs sm:text-sm">
+          ${rp.erAlerts.map((a) => `<li class="flex items-start gap-2 ${isModal ? 'p-2.5 rounded-xl bg-red-50 border border-red-200 text-red-950 font-medium' : ''}">${ic('alert', 16)}<span>${esc(a)}</span></li>`).join('')}
+        </ul>
+        <div class="${isModal ? 'sos-strip mt-3 p-3 rounded-xl bg-red-600 text-white text-center font-black text-xs sm:text-sm' : 'mt-3 pt-2.5 border-t border-red-300/60 font-extrabold text-xs'}">${esc(rp.erLine)}</div>`;
+    };
+
+    // =========================================================================
+    // 10. TAB VIEW RENDERERS
+    // =========================================================================
+    const getWalkElapsed = () => timers.walkStart && !timers.walkPaused ? timers.walkElapsed + Math.max(0, Math.floor((Date.now() - timers.walkStart) / 1000)) : timers.walkElapsed;
+    const isWalkActive = () => Boolean(timers.walkStart || timers.walkPaused);
+
+    const renderOverview = () => {
+      const t = T[prefs.lang], h = t.home, c = th(), td = getLocalDate(0);
+      const ray7 = data.raynaudLogs.filter((l) => inDays(l.date, 7)).length;
+      const actU = data.ulcers.filter((u) => u.status === 'new' || u.status === 'active').length;
+      const infU = data.ulcers.filter((u) => u.status !== 'healed' && Object.values(u.infectionSigns || {}).some(Boolean)).length;
+      const lBp = data.bpLogs[0] || null, bpHi = isBpAlert(lBp);
+      const apSort = [...data.apertureLogs].sort((a, b) => a.date.localeCompare(b.date));
+      const lAp = apSort[apSort.length - 1] || null;
+      const todayMed = data.medLogsByDate[td] || {};
+      const pendMeds = data.meds.filter((m) => !todayMed[m.id]).length;
+      const rcsToday = data.rcsByDate[td];
+      const raySec = timers.rayStart ? Math.floor((Date.now() - timers.rayStart) / 1000) : 0;
+
+      return `
+        <div class="space-y-5">
+          <div>
+            <h2 class="text-2xl sm:text-3xl font-extrabold tracking-tight">${esc(h.title)}</h2>
+            <p class="mt-1 text-sm ${c.muted}">${esc(h.sub)}</p>
+          </div>
+
+          <!-- 30-Second Quick Start Legend -->
+          <div class="rounded-2xl border p-4 ${c.card}">
+            <button type="button" data-action="toggle-qs" class="w-full flex items-center justify-between gap-2 font-bold text-sm text-left">
+              <span class="flex items-center gap-2 text-teal-600">${ic('spark', 17)} ${esc(t.qs.title)}</span>
+              <span class="${c.muted}">${prefs.qsOpen ? '▲' : '▼'}</span>
+            </button>
+            ${prefs.qsOpen ? `<div class="mt-3 grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">${t.qs.items.map(([k, d]) => `
+              <div class="p-3 rounded-xl border ${c.sub}"><div class="font-black text-teal-600 mb-1">${esc(k)}</div><p class="leading-relaxed">${esc(d)}</p></div>`).join('')}</div>` : ''}
+          </div>
+
+          <!-- Active Clinical Attention Strip -->
+          ${(bpHi || infU || data.profile.onSteroids || pendMeds) ? `<div class="space-y-2">
+            ${bpHi ? `<button type="button" data-action="nav" data-tab="report" class="w-full text-left p-3.5 rounded-2xl bg-red-600 text-white text-xs sm:text-sm font-bold flex items-center justify-between gap-2"><span>${ic('alert', 16)} ${esc(h.bpWarn)} (${lBp.sys}/${lBp.dia})</span><span>→</span></button>` : ''}
+            ${infU ? `<button type="button" data-action="nav" data-tab="hands" class="w-full text-left p-3 rounded-2xl border text-xs sm:text-sm font-bold flex items-center justify-between ${c.red}"><span>${infU} ${esc(h.ulcWarn)}</span><span>→</span></button>` : ''}
+            ${data.profile.onSteroids ? `<div class="p-3 rounded-2xl border text-xs font-semibold ${c.amber}">${ic('shield', 15)} ${esc(h.steroidNote)}</div>` : ''}
+            ${pendMeds ? `<button type="button" data-action="nav" data-tab="giHealth" class="w-full text-left p-3 rounded-2xl border text-xs font-semibold flex items-center justify-between ${c.sub}"><span>${pendMeds} ${esc(h.medsPending)}</span><span>→</span></button>` : ''}
+          </div>` : ''}
+
+          <!-- Primary Hero Actions -->
+          <div class="rounded-3xl border p-5 space-y-3 ${c.card}">
+            <button type="button" data-action="toggle-ray-timer" class="w-full min-h-[60px] px-4 rounded-2xl font-extrabold text-white text-base flex items-center justify-center gap-2.5 shadow-md transition ${timers.rayStart ? 'bg-red-600 hover:bg-red-700' : 'bg-gradient-to-r from-amber-600 to-orange-600 hover:from-amber-700 hover:to-orange-700'}">
+              ${ic(timers.rayStart ? 'stop' : 'thermometer', 22)}
+              <span>${timers.rayStart ? `${esc(h.stopRay)} (<span data-live="ray">${fmtDur(raySec)}</span>)` : esc(h.startRay)}</span>
+            </button>
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <button type="button" data-action="nav" data-tab="exercises" class="min-h-[48px] px-3.5 rounded-2xl border font-bold text-xs sm:text-sm flex items-center justify-between gap-2 ${c.sub}">
+                <span class="flex items-center gap-2">${ic('activity', 18)} ${esc(h.goPhysio)}</span><span>→</span>
+              </button>
+              <button type="button" data-action="nav" data-tab="lungs" class="min-h-[48px] px-3.5 rounded-2xl border font-bold text-xs sm:text-sm flex items-center justify-between gap-2 ${c.sub}">
+                <span class="flex items-center gap-2">${ic('lungs', 18)} ${esc(h.goLungs)}</span><span>→</span>
+              </button>
+              <button type="button" data-action="nav" data-tab="giHealth" class="min-h-[48px] px-3.5 rounded-2xl border font-bold text-xs sm:text-sm flex items-center justify-between gap-2 ${c.sub}">
+                <span class="flex items-center gap-2">${ic('mic', 18)} ${esc(h.goGi)}</span><span>→</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- 4 KPI Tiles -->
+          <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <button type="button" data-action="nav" data-tab="raynauds" class="rounded-2xl border p-4 text-left ${c.card}">
+              <div class="text-xs font-semibold ${c.muted}">${esc(h.kRay)}</div>
+              <div class="text-2xl font-black text-amber-600 mt-1 tabular-nums">${ray7}</div>
+            </button>
+            <button type="button" data-action="nav" data-tab="hands" class="rounded-2xl border p-4 text-left ${c.card}">
+              <div class="text-xs font-semibold ${c.muted}">${esc(h.kUlc)}</div>
+              <div class="text-2xl font-black ${infU ? 'text-red-600' : 'text-teal-600'} mt-1 tabular-nums">${actU}</div>
+            </button>
+            <button type="button" data-action="nav" data-tab="report" class="rounded-2xl border p-4 text-left ${c.card}">
+              <div class="text-xs font-semibold ${c.muted}">${esc(h.kBp)}</div>
+              <div class="text-xl font-black ${bpHi ? 'text-red-600' : ''} mt-1 tabular-nums">${lBp ? `${lBp.sys}/${lBp.dia}` : '—'}</div>
+            </button>
+            <button type="button" data-action="nav" data-tab="exercises" class="rounded-2xl border p-4 text-left ${c.card}">
+              <div class="text-xs font-semibold ${c.muted}">${esc(h.kAp)}</div>
+              <div class="text-xl font-black text-sky-600 mt-1 tabular-nums">${lAp ? `${lAp.mm} mm` : '—'}</div>
+            </button>
+          </div>
+
+          <!-- Daily RCS -->
+          <div class="rounded-2xl border p-5 space-y-3 ${c.card} ${rcsToday && rcsToday.isExample ? 'is-example-card' : ''}">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div><h3 class="font-bold">${esc(h.rcsTitle)}</h3><p class="text-xs ${c.muted}">${esc(h.rcsSub)}</p></div>
+              ${rcsToday ? `<span class="px-2.5 py-1 rounded-full bg-amber-500/15 text-amber-700 text-xs font-bold">${esc(h.rcsSaved)}: ${rcsToday.v}/10 ${exBadge(rcsToday.isExample)}</span>` : ''}
+            </div>
+            ${renderScale('rcs', rcsToday ? rcsToday.v : -1, 'amber')}
+          </div>
+
+          <!-- Ambient Cold-Shock Shield -->
+          <div class="rounded-2xl border p-5 space-y-3 ${c.card}">
+            <div class="flex items-center justify-between"><h3 class="font-bold flex items-center gap-2">${ic('thermometer', 18)} ${esc(h.coldTitle)}</h3><span class="font-black text-sky-600">${ambientTemp} °C</span></div>
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              ${h.presets.map(([lbl, tmp]) => `<button type="button" data-action="set-temp" data-temp="${tmp}" class="min-h-[42px] px-2.5 rounded-xl border text-xs font-bold ${ambientTemp === tmp ? 'bg-sky-600 text-white border-sky-600' : c.sub}">${esc(lbl)} (${tmp}°C)</button>`).join('')}
+            </div>
+            <p class="text-xs sm:text-sm p-3 rounded-xl border ${ambientTemp <= 12 ? c.red : ambientTemp <= 19 ? c.amber : c.teal}">${esc(ambientTemp <= 12 ? h.coldHigh : ambientTemp <= 19 ? h.coldMed : h.coldLow)}</p>
+          </div>
+        </div>`;
+    };
+
+    const renderRaynauds = () => {
+      const t = T[prefs.lang], r = t.ray, c = th(), d = drafts.ray;
+      const raySec = timers.rayStart ? Math.floor((Date.now() - timers.rayStart) / 1000) : 0;
+      return `
+        <div class="space-y-5">
+          <div><h2 class="text-2xl font-extrabold">${esc(r.title)}</h2><p class="text-sm ${c.muted}">${esc(r.sub)}</p></div>
+          ${renderGuide('ray', r.guide)}
+
+          <div class="rounded-2xl border p-6 text-center ${c.card}">
+            <div class="text-xs font-bold uppercase ${c.muted}">${esc(r.timer)}</div>
+            <div data-live="ray" class="text-5xl font-black font-mono tabular-nums my-3 text-amber-600">${fmtDur(raySec)}</div>
+            <div class="flex flex-wrap justify-center gap-2.5">
+              <button type="button" data-action="toggle-ray-timer" class="min-h-[46px] px-5 rounded-2xl text-white font-bold flex items-center gap-2 ${timers.rayStart ? 'bg-red-600' : 'bg-amber-600'}">
+                ${ic(timers.rayStart ? 'stop' : 'play', 18)} ${esc(timers.rayStart ? r.stop : r.start)}
+              </button>
+              ${timers.rayStart ? `<button type="button" data-action="discard-ray" class="min-h-[46px] px-4 rounded-2xl border font-bold ${c.sub}">${esc(r.discard)}</button>` : ''}
+            </div>
+          </div>
+
+          <div class="rounded-2xl border p-4 space-y-1.5 ${c.amber}">
+            <h3 class="font-bold text-sm">${esc(r.warmTitle)}</h3>
+            <ul class="space-y-1 text-xs sm:text-sm">${r.warmSteps.map((s) => `<li class="flex items-start gap-2">${ic('check', 15)}<span>${esc(s)}</span></li>`).join('')}</ul>
+          </div>
+
+          <form id="form-ray" class="rounded-2xl border p-5 space-y-4 ${c.card}">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <h3 class="font-bold text-lg">${esc(r.form)}</h3>
+              <button type="button" data-action="fill-ex" data-form="ray" class="px-3 py-1.5 rounded-xl border text-xs font-bold ${c.amber}">${ic('spark', 14)} ${esc(t.fillExBtn)}</button>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div><label class="block text-xs font-bold mb-1">${esc(r.date)}</label><input type="date" data-draft="ray.date" value="${esc(d.date)}" class="w-full min-h-[44px] px-3 rounded-xl border font-bold ${c.inp}"/></div>
+              <div><label class="block text-xs font-bold mb-1">${esc(r.time)}</label><input type="time" data-draft="ray.time" value="${esc(d.time)}" class="w-full min-h-[44px] px-3 rounded-xl border font-bold ${c.inp}"/></div>
+              <div><label class="block text-xs font-bold mb-1">${esc(r.dur)}</label><input type="number" min="1" max="360" data-draft="ray.durationMin" value="${esc(d.durationMin)}" class="w-full min-h-[44px] px-3 rounded-xl border font-bold ${c.inp}"/></div>
+            </div>
+            <div>
+              <label class="block text-xs font-bold mb-2">${esc(r.phases)}</label>
+              <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                ${[['white', 'bg-slate-100 border-slate-400'], ['blue', 'bg-indigo-600 border-indigo-700'], ['red', 'bg-red-500 border-red-600']].map(([k, dot]) => `
+                  <button type="button" data-action="ray-phase" data-key="${k}" class="min-h-[44px] px-3 rounded-xl border text-xs font-bold flex items-center gap-2 ${d.phases[k] ? c.amber : c.sub}">
+                    <span class="w-4 h-4 rounded-full border ${dot}"></span><span>${esc(r.ph[k])}</span>
+                  </button>`).join('')}
+              </div>
+            </div>
+            <button type="button" data-action="ray-asym" class="w-full min-h-[44px] px-3 rounded-xl border text-left text-xs font-semibold flex items-center gap-2 ${d.asymmetric ? c.red : c.sub}">
+              <span class="w-5 h-5 rounded-md border flex items-center justify-center shrink-0 ${d.asymmetric ? 'bg-red-600 border-red-600 text-white' : 'border-slate-400'}">${d.asymmetric ? ic('check', 13) : ''}</span>
+              <span>${esc(r.asym)}</span>
+            </button>
+            ${d.asymmetric ? `<div class="p-3 rounded-xl bg-red-600 text-white text-xs font-bold">${esc(r.asymWarn)}</div>` : ''}
+            <div>
+              <label class="block text-xs font-bold mb-2">${esc(r.trig)}</label>
+              <div class="flex flex-wrap gap-2">${Object.entries(t.triggers).map(([k, lbl]) => `
+                <button type="button" data-action="ray-trig" data-key="${k}" class="min-h-[38px] px-3 rounded-xl border text-xs font-bold ${d.triggerKey === k ? 'bg-teal-700 text-white border-teal-700' : c.sub}">${esc(lbl)}</button>`).join('')}</div>
+            </div>
+            <div><label class="block text-xs font-bold mb-2">${esc(r.sev)}: <strong class="text-amber-600">${d.severity}/10</strong></label>${renderScale('raySev', d.severity, 'amber')}</div>
+            <textarea rows="2" data-draft="ray.notes" placeholder="${esc(r.notes)}" class="w-full rounded-xl border p-3 text-sm ${c.inp}">${esc(d.notes)}</textarea>
+            ${errors.ray ? `<div class="p-2.5 rounded-xl bg-red-600 text-white text-xs font-bold">${esc(errors.ray)}</div>` : ''}
+            <button type="submit" class="w-full min-h-[48px] rounded-2xl bg-teal-700 hover:bg-teal-800 text-white font-bold">${esc(r.save)}</button>
+          </form>
+
+          <div class="rounded-2xl border p-5 ${c.card}"><h3 class="font-bold mb-2">${esc(r.chart)}</h3>${renderRayChart()}</div>
+
+          <div class="rounded-2xl border p-5 ${c.card}">
+            <h3 class="font-bold mb-3">${esc(r.hist)}</h3>
+            ${!data.raynaudLogs.length ? `<p class="text-sm ${c.muted}">${esc(r.empty)}</p>` : `<div class="space-y-2.5">${data.raynaudLogs.slice(0, 15).map((l) => `
+              <div class="rounded-xl border p-3 flex items-start justify-between gap-2 ${c.sub} ${l.isExample ? 'is-example-card' : ''}">
+                <div class="space-y-1 text-xs">
+                  <div class="flex flex-wrap items-center gap-1.5">
+                    <strong class="text-sm">${esc(l.date)} · ${esc(l.time)}</strong>
+                    <span class="px-2 py-0.5 rounded bg-amber-500/20 text-amber-700 font-bold">${l.durationMin} min</span>
+                    <span>${esc(r.sev)}: ${l.severity}/10</span>
+                    ${exBadge(l.isExample)}
+                  </div>
+                  <div class="${c.muted}">${esc(t.triggers[l.triggerKey] || l.trigger || '')}</div>
+                  ${l.notes ? `<p class="italic ${c.muted}">${esc(l.notes)}</p>` : ''}
+                </div>
+                <button type="button" data-action="del-item" data-arr="raynaudLogs" data-id="${l.id}" class="p-2 text-slate-400 hover:text-red-500">${ic('trash', 16)}</button>
+              </div>`).join('')}</div>`}
+          </div>
+        </div>`;
+    };
+
+    const renderHands = () => {
+      const t = T[prefs.lang], h = t.hands, c = th(), u = drafts.ulcer;
+      const digLabel = `${drafts.digit.startsWith('L-') ? h.left : h.right} · ${h.fingers[drafts.digit.slice(2)] || drafts.digit}`;
+      return `
+        <div class="space-y-5">
+          <div><h2 class="text-2xl font-extrabold">${esc(h.title)}</h2><p class="text-sm ${c.muted}">${esc(h.sub)}</p></div>
+          ${renderGuide('hands', h.guide)}
+          <div class="rounded-2xl border p-5 ${c.card}">${renderHandMap()}</div>
+
+          <form id="form-ulcer" class="rounded-2xl border p-5 space-y-4 ${c.card}">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div><span class="text-xs font-bold ${c.muted}">${esc(h.selected)}:</span> <span class="px-3 py-1 rounded-xl bg-teal-700 text-white font-bold text-xs">${esc(digLabel)}</span></div>
+              <button type="button" data-action="fill-ex" data-form="ulcer" class="px-3 py-1.5 rounded-xl border text-xs font-bold ${c.amber}">${ic('spark', 14)} ${esc(t.fillExBtn)}</button>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              ${Object.entries(h.types).map(([k, lbl]) => `<button type="button" data-action="ulc-type" data-val="${k}" class="min-h-[42px] px-3 rounded-xl border text-xs font-bold ${u.lesionType === k ? 'bg-teal-700 text-white border-teal-700' : c.sub}">${esc(lbl)}</button>`).join('')}
+            </div>
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              ${Object.entries(h.statuses).map(([k, lbl]) => `<button type="button" data-action="ulc-stat" data-val="${k}" class="min-h-[42px] px-2 rounded-xl border text-xs font-bold ${u.status === k ? 'bg-amber-600 text-white border-amber-600' : c.sub}">${esc(lbl)}</button>`).join('')}
+            </div>
+            <div class="max-w-xs"><label class="block text-xs font-bold mb-1">${esc(h.diam)}</label><input type="number" step="0.5" min="0" max="60" data-draft="ulcer.diameterMm" value="${esc(u.diameterMm)}" placeholder="mm" class="w-full min-h-[44px] px-3 rounded-xl border font-bold ${c.inp}"/></div>
+            <div><label class="block text-xs font-bold mb-2">${esc(h.pain)}: <strong class="text-rose-600">${u.pain}/10</strong></label>${renderScale('ulcPain', u.pain, 'rose')}</div>
+            <div>
+              <label class="block text-xs font-bold mb-2">${esc(h.infLabel)}</label>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                ${Object.entries(h.inf).map(([k, lbl]) => `<button type="button" data-action="ulc-inf" data-key="${k}" class="min-h-[42px] px-3 rounded-xl border text-left text-xs font-semibold flex items-center gap-2 ${u.infectionSigns[k] ? c.red : c.sub}">
+                  <span class="w-5 h-5 rounded border flex items-center justify-center shrink-0 ${u.infectionSigns[k] ? 'bg-red-600 border-red-600 text-white' : 'border-slate-400'}">${u.infectionSigns[k] ? ic('check', 13) : ''}</span><span>${esc(lbl)}</span></button>`).join('')}
+              </div>
+              ${Object.values(u.infectionSigns).some(Boolean) ? `<div class="mt-2 p-3 rounded-xl bg-red-600 text-white text-xs font-bold">${esc(h.infWarn)}</div>` : ''}
+            </div>
+            <textarea rows="2" data-draft="ulcer.careNote" placeholder="${esc(h.carePh)}" class="w-full rounded-xl border p-3 text-sm ${c.inp}">${esc(u.careNote)}</textarea>
+            ${errors.ulcer ? `<div class="p-2.5 rounded-xl bg-red-600 text-white text-xs font-bold">${esc(errors.ulcer)}</div>` : ''}
+            <button type="submit" class="w-full min-h-[48px] rounded-2xl bg-teal-700 hover:bg-teal-800 text-white font-bold">${esc(h.save)}</button>
+          </form>
+
+          <div class="rounded-2xl border p-5 space-y-3 ${c.card}">
+            <h3 class="font-bold">${esc(h.list)}</h3>
+            ${!data.ulcers.length ? `<p class="text-sm ${c.muted}">${esc(h.empty)}</p>` : data.ulcers.map((item) => {
+              const inf = Object.values(item.infectionSigns || {}).some(Boolean);
+              const hi = item.history || [];
+              const tr = hi.length >= 2 ? `${hi[0].diameterMm}mm → ${hi[hi.length - 1].diameterMm}mm` : '';
+              return `<div class="rounded-xl border p-3.5 space-y-2 ${c.sub} ${item.isExample ? 'is-example-card' : ''}">
+                <div class="flex items-start justify-between gap-2">
+                  <div class="text-xs space-y-1">
+                    <div class="flex flex-wrap items-center gap-1.5">
+                      <strong class="text-sm">${esc(item.digit.startsWith('L-') ? h.left : h.right)} · ${esc(h.fingers[item.digit.slice(2)] || item.digit)}</strong>
+                      <span class="px-2 py-0.5 rounded bg-teal-500/15 text-teal-700 font-bold">${esc(h.types[item.lesionType] || h.types.ulcer)}</span>
+                      <span class="px-2 py-0.5 rounded text-white font-bold" style="background:${statusCol(item.status, inf)}">${esc(h.statuses[item.status])}</span>
+                      ${item.diameterMm != null ? `<strong>${item.diameterMm} mm</strong>` : ''}
+                      ${tr ? `<span class="text-sky-600 font-bold">(${esc(h.delta)}: ${tr})</span>` : ''}
+                      ${exBadge(item.isExample)}
+                    </div>
+                    <p class="${c.muted}">${esc(item.updatedAt)} · ${esc(h.pain)}: ${item.pain}/10 ${item.careNote ? `— ${esc(item.careNote)}` : ''}</p>
+                  </div>
+                  <button type="button" data-action="del-item" data-arr="ulcers" data-id="${item.id}" class="p-2 text-slate-400 hover:text-red-500">${ic('trash', 16)}</button>
+                </div>
+                ${item.status !== 'healed' ? `<div class="flex gap-2">
+                  ${item.status !== 'healing' ? `<button type="button" data-action="ulc-mark" data-id="${item.id}" data-status="healing" class="px-3 py-1.5 rounded-xl bg-sky-600 text-white text-xs font-bold">${esc(h.markHeal)}</button>` : ''}
+                  <button type="button" data-action="ulc-mark" data-id="${item.id}" data-status="healed" class="px-3 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-bold">${esc(h.markDone)}</button>
+                </div>` : ''}
+              </div>`;
+            }).join('')}
+          </div>
+
+          <div class="rounded-2xl border p-4 text-xs sm:text-sm ${c.teal}">${esc(h.tip)}</div>
+
+          <div class="rounded-2xl border p-5 space-y-3 ${c.card} ${data.skinStiffness.isExample ? 'is-example-card' : ''}">
+            <div class="flex items-center gap-2"><h3 class="font-bold">${esc(h.skinTitle)}</h3>${exBadge(data.skinStiffness.isExample)}</div>
+            <p class="text-xs ${c.muted}">${esc(h.skinSub)}</p>
+            ${Object.entries(h.regions).map(([rk, lbl]) => `
+              <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2.5 border-b last:border-b-0 ${c.div}">
+                <span class="text-sm font-semibold">${esc(lbl)}</span>
+                <div class="grid grid-cols-4 gap-1.5 sm:w-80">
+                  ${h.levels.map((lv, idx) => `<button type="button" data-action="skin-lvl" data-region="${rk}" data-val="${idx}" class="min-h-[38px] px-1.5 rounded-xl border text-xs font-bold ${(data.skinStiffness[rk] || 0) === idx ? 'bg-teal-700 text-white border-teal-700' : c.sub}">${esc(lv)}</button>`).join('')}
+                </div>
+              </div>`).join('')}
+          </div>
+        </div>`;
+    };
+
+    const renderLungs = () => {
+      const t = T[prefs.lang], l = t.lungs, c = th(), dl = drafts.lung;
+      const wSec = getWalkElapsed(), wAct = isWalkActive();
+      const sr = Number(dl.spo2Rest) || 0, sp = Number(dl.spo2Post) || 0;
+      const lowSp = (sr > 0 && sr <= 92) || (sp > 0 && sp <= 92);
+      const redF = dl.symptoms.dizziness || dl.symptoms.chestDiscomfort || dl.borg >= 7 || (lowSp && dl.handTemp === 'warm');
+      const coldA = lowSp && dl.handTemp === 'cold';
+
+      return `
+        <div class="space-y-5">
+          <div><h2 class="text-2xl font-extrabold">${esc(l.title)}</h2><p class="text-sm ${c.muted}">${esc(l.sub)}</p></div>
+          ${renderGuide('lungs', l.guide)}
+          <div class="rounded-2xl border p-4 text-xs sm:text-sm flex items-start gap-2.5 ${c.sky}">${ic('shield', 18)}<span>${esc(l.legal)}</span></div>
+          <div class="rounded-2xl border p-4 space-y-1.5 ${c.red}">
+            <h3 class="font-extrabold text-sm flex items-center gap-2">${ic('alert', 17)} ${esc(l.stopTitle)}</h3>
+            <ul class="space-y-1 text-xs sm:text-sm">${l.stopList.map((x) => `<li>• ${esc(x)}</li>`).join('')}</ul>
+          </div>
+
+          <div class="rounded-2xl border p-6 text-center ${c.card}">
+            <div class="text-xs font-bold uppercase ${c.muted}">${esc(l.timer)}</div>
+            <div class="my-3 flex items-baseline justify-center gap-2">
+              <span data-live="walk" class="text-5xl font-black font-mono tabular-nums text-sky-600">${fmtDur(wSec)}</span>
+              <span class="font-mono font-bold ${c.muted}">/ 06:00</span>
+            </div>
+            <div class="max-w-md mx-auto h-3 rounded-full overflow-hidden mb-4 ${prefs.dark ? 'bg-slate-800' : 'bg-slate-200'}">
+              <div data-live="walk-bar" class="h-full bg-gradient-to-r from-sky-500 to-teal-500 transition-all" style="width:${Math.min(100, (wSec / WALK_CAP_SEC) * 100)}%"></div>
+            </div>
+            <div class="flex flex-wrap justify-center gap-2">
+              ${!wAct ? `<button type="button" data-action="walk-start" class="min-h-[46px] px-5 rounded-2xl bg-teal-700 text-white font-bold">${esc(l.start)}</button>` : `
+                <button type="button" data-action="walk-pause" class="min-h-[46px] px-4 rounded-2xl bg-amber-600 text-white font-bold">${esc(timers.walkPaused ? l.resume : l.pause)}</button>
+                <button type="button" data-action="walk-stop" class="min-h-[46px] px-4 rounded-2xl bg-sky-600 text-white font-bold">${esc(l.stopLog)}</button>
+                <button type="button" data-action="walk-discard" class="min-h-[46px] px-4 rounded-2xl border font-bold ${c.sub}">${esc(l.discard)}</button>`}
+            </div>
+          </div>
+
+          <form id="form-lung" class="rounded-2xl border p-5 space-y-4 ${c.card}">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <h3 class="font-bold text-lg">${esc(l.form)}</h3>
+              <button type="button" data-action="fill-ex" data-form="lung" class="px-3 py-1.5 rounded-xl border text-xs font-bold ${c.amber}">${ic('spark', 14)} ${esc(t.fillExBtn)}</button>
+            </div>
+            <div>
+              <label class="block text-xs font-bold mb-2">${esc(l.durLabel)}</label>
+              <div class="flex flex-wrap gap-2">
+                <button type="button" data-action="lung-dur" data-val="0" class="min-h-[40px] px-3 rounded-xl border text-xs font-bold ${Number(dl.durationMin) === 0 ? 'bg-teal-700 text-white border-teal-700' : c.sub}">${esc(l.restBtn)}</button>
+                ${[2, 4, 5, 6].map((m) => `<button type="button" data-action="lung-dur" data-val="${m}" class="min-h-[40px] px-3 rounded-xl border text-xs font-bold ${Number(dl.durationMin) === m ? 'bg-teal-700 text-white border-teal-700' : c.sub}">${m} min</button>`).join('')}
+                <input type="number" min="0" max="60" data-draft="lung.durationMin" value="${esc(dl.durationMin)}" class="w-20 min-h-[40px] px-2 rounded-xl border font-bold text-center ${c.inp}"/>
+              </div>
+            </div>
+            <div id="lung-dist-wrap" class="${Number(dl.durationMin) > 0 ? '' : 'hidden'} max-w-xs">
+              <label class="block text-xs font-bold mb-1">${esc(l.distLabel)}</label>
+              <input type="number" min="0" max="5000" data-draft="lung.distanceM" value="${esc(dl.distanceM)}" placeholder="320" class="w-full min-h-[44px] px-3 rounded-xl border font-bold ${c.inp}"/>
+            </div>
+            <div>
+              <label class="block text-xs font-bold">${esc(l.borgLabel)}: <strong class="text-rose-600">${dl.borg}/10</strong></label>
+              <p class="text-[11px] mb-2 ${c.muted}">${esc(l.borgHint)}</p>
+              ${renderScale('lungBorg', dl.borg, 'rose')}
+            </div>
+            <div class="pt-3 border-t space-y-3 ${c.div}">
+              <h4 class="font-bold text-sm">${esc(l.spo2Title)}</h4>
+              <p class="text-xs p-2.5 rounded-xl border ${c.amber}">${esc(l.spo2Warn)}</p>
+              <div class="grid grid-cols-2 gap-3 max-w-sm">
+                <div><label class="block text-xs font-semibold mb-1">${esc(l.spo2R)}</label><input type="number" min="50" max="100" data-draft="lung.spo2Rest" value="${esc(dl.spo2Rest)}" placeholder="97" class="w-full min-h-[44px] px-3 rounded-xl border font-bold ${c.inp}"/></div>
+                <div><label class="block text-xs font-semibold mb-1">${esc(l.spo2P)}</label><input type="number" min="50" max="100" data-draft="lung.spo2Post" value="${esc(dl.spo2Post)}" placeholder="96" class="w-full min-h-[44px] px-3 rounded-xl border font-bold ${c.inp}"/></div>
+              </div>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <button type="button" data-action="lung-hand" data-val="warm" class="min-h-[44px] px-3 rounded-xl border text-xs font-bold text-left ${dl.handTemp === 'warm' ? 'bg-emerald-600 text-white border-emerald-600' : c.sub}">${esc(l.handWarm)}</button>
+                <button type="button" data-action="lung-hand" data-val="cold" class="min-h-[44px] px-3 rounded-xl border text-xs font-bold text-left ${dl.handTemp === 'cold' ? 'bg-amber-600 text-white border-amber-600' : c.sub}">${esc(l.handCold)}</button>
+              </div>
+              <div id="lung-cold-alert">${coldA ? `<div class="p-3 rounded-xl border text-xs font-bold ${c.amber}">${esc(l.coldNotice)}</div>` : ''}</div>
+            </div>
+            <div class="pt-3 border-t space-y-2 ${c.div}">
+              <label class="block text-xs font-bold">${esc(l.symLabel)}</label>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                ${Object.entries(l.syms).map(([k, lbl]) => `<button type="button" data-action="lung-sym" data-key="${k}" class="min-h-[42px] px-3 rounded-xl border text-left text-xs font-semibold flex items-center gap-2 ${dl.symptoms[k] ? c.red : c.sub}">
+                  <span class="w-5 h-5 rounded border flex items-center justify-center shrink-0 ${dl.symptoms[k] ? 'bg-rose-600 border-rose-600 text-white' : 'border-slate-400'}">${dl.symptoms[k] ? ic('check', 13) : ''}</span><span>${esc(lbl)}</span></button>`).join('')}
+              </div>
+            </div>
+            <div id="lung-red-alert">${redF ? `<div class="p-3 rounded-xl bg-red-600 text-white text-xs font-bold">${esc(l.redAlert)}</div>` : ''}</div>
+            <textarea rows="2" data-draft="lung.notes" placeholder="${esc(l.notesPh)}" class="w-full rounded-xl border p-3 text-sm ${c.inp}">${esc(dl.notes)}</textarea>
+            ${errors.lung ? `<div class="p-2.5 rounded-xl bg-red-600 text-white text-xs font-bold">${esc(errors.lung)}</div>` : ''}
+            <button type="submit" class="w-full min-h-[48px] rounded-2xl bg-teal-700 hover:bg-teal-800 text-white font-bold">${esc(l.save)}</button>
+          </form>
+
+          ${data.pulmonaryLogs.length ? `<div class="rounded-2xl border p-5 ${c.card}"><h3 class="font-bold mb-2">${esc(l.chart)}</h3>${renderLungChart()}</div>` : ''}
+
+          <div class="rounded-2xl border p-5 ${c.card}">
+            <h3 class="font-bold mb-3">${esc(l.hist)}</h3>
+            ${!data.pulmonaryLogs.length ? `<p class="text-sm ${c.muted}">${esc(l.empty)}</p>` : `<div class="space-y-2.5">${data.pulmonaryLogs.slice(0, 12).map((x) => `
+              <div class="rounded-xl border p-3 flex items-start justify-between gap-2 ${c.sub} ${x.isExample ? 'is-example-card' : ''}">
+                <div class="space-y-1 text-xs">
+                  <div class="flex flex-wrap items-center gap-1.5">
+                    <strong class="text-sm">${esc(x.date)}</strong>
+                    <span class="px-2 py-0.5 rounded bg-sky-500/15 text-sky-700 font-bold">${x.durationMin > 0 ? `${x.durationMin} min${x.distanceM ? ` · ${x.distanceM}m` : ''}` : esc(l.restTag)}</span>
+                    <span class="px-2 py-0.5 rounded font-bold ${x.borg >= 7 ? 'bg-red-600 text-white' : 'bg-rose-500/15 text-rose-700'}">Borg ${x.borg}/10</span>
+                    ${(x.spo2Rest || x.spo2Post) ? `<span class="px-2 py-0.5 rounded font-bold ${x.handTemp === 'cold' ? 'bg-amber-500/20 text-amber-800' : 'bg-emerald-500/15 text-emerald-700'}">SpO2 ${x.spo2Rest || '—'}→${x.spo2Post || '—'}% (${esc(x.handTemp === 'cold' ? l.coldTag : l.relTag)})</span>` : ''}
+                    ${exBadge(x.isExample)}
+                  </div>
+                  ${x.notes ? `<p class="italic ${c.muted}">${esc(x.notes)}</p>` : ''}
+                </div>
+                <button type="button" data-action="del-item" data-arr="pulmonaryLogs" data-id="${x.id}" class="p-2 text-slate-400 hover:text-red-500">${ic('trash', 16)}</button>
+              </div>`).join('')}</div>`}
+          </div>
+        </div>`;
+    };
+
+    const renderPhysio = () => {
+      const t = T[prefs.lang], p = t.physio, c = th();
+      const list = ROUTINES[pGroup], cur = list[pStep] || list[0];
+      const [name, desc] = cur[prefs.lang];
+      const apSort = [...data.apertureLogs].sort((a, b) => b.date.localeCompare(a.date));
+      return `
+        <div class="space-y-5">
+          <div><h2 class="text-2xl font-extrabold">${esc(p.title)}</h2><p class="text-sm ${c.muted}">${esc(p.sub)}</p></div>
+          <div class="rounded-2xl border p-4 text-xs sm:text-sm flex items-start gap-2.5 ${c.amber}">${ic('thermometer', 18)}<span>${esc(p.warm)}</span></div>
+
+          <div class="grid grid-cols-3 gap-2">
+            ${['hand', 'mouth', 'breathing'].map((g) => `<button type="button" data-action="phy-grp" data-val="${g}" class="min-h-[44px] rounded-2xl border text-xs sm:text-sm font-bold ${pGroup === g ? 'bg-teal-700 text-white border-teal-700' : c.card}">${esc(p.tabs[g])}</button>`).join('')}
+          </div>
+
+          <div class="rounded-3xl border p-6 text-center space-y-4 ${c.card}">
+            <div class="text-xs font-bold uppercase ${c.muted}">${esc(p.step)} ${pStep + 1}/${list.length} · ${esc(p.rep)} ${pRep}/${cur.reps}</div>
+            <h3 class="text-xl font-extrabold">${esc(name)}</h3>
+            <p class="max-w-lg mx-auto text-sm ${c.muted}">${esc(desc)}</p>
+            <div data-live="physio" class="text-5xl font-black font-mono tabular-nums text-teal-600">${pLeft}s</div>
+            <div class="flex flex-wrap justify-center gap-2">
+              <button type="button" data-action="phy-step" data-delta="-1" ${pStep === 0 ? 'disabled' : ''} class="min-h-[44px] px-3.5 rounded-xl border font-bold text-xs disabled:opacity-40 ${c.sub}">← ${esc(p.prev)}</button>
+              <button type="button" data-action="phy-toggle" class="min-h-[44px] px-6 rounded-xl bg-teal-700 text-white font-bold text-sm flex items-center gap-2">${ic(pRunning ? 'pause' : 'play', 17)} ${esc(pRunning ? p.pause : p.start)}</button>
+              <button type="button" data-action="phy-reset" class="min-h-[44px] px-3.5 rounded-xl border ${c.sub}">${ic('reset', 17)}</button>
+              <button type="button" data-action="phy-step" data-delta="1" ${pStep >= list.length - 1 ? 'disabled' : ''} class="min-h-[44px] px-3.5 rounded-xl border font-bold text-xs disabled:opacity-40 ${c.sub}">${esc(p.next)} →</button>
+            </div>
+            <div class="pt-1 flex flex-wrap justify-center items-center gap-3 text-xs">
+              <button type="button" data-action="phy-done" class="px-4 py-2 rounded-xl bg-emerald-600 text-white font-bold">${esc(p.doneBtn)}</button>
+              <span class="${c.muted}">${esc(p.count)}: <strong>${data.physioSessions.length}</strong></span>
+            </div>
+          </div>
+
+          <div class="rounded-2xl border p-4 text-xs sm:text-sm ${c.sub}">${esc(p.pacing)}</div>
+
+          <div class="rounded-2xl border p-5 space-y-3 ${c.card}">
+            <div><h3 class="font-bold text-lg">${esc(p.apTitle)}</h3><p class="text-xs ${c.muted}">${esc(p.apSub)}</p></div>
+            <form id="form-ap" class="flex flex-wrap gap-2 items-center">
+              <input type="number" min="5" max="80" data-draft="aperture" value="${esc(drafts.aperture)}" placeholder="36" class="w-28 min-h-[44px] px-3 rounded-xl border font-bold ${c.inp}"/>
+              <button type="submit" class="min-h-[44px] px-4 rounded-xl bg-teal-700 text-white font-bold text-sm">${esc(p.apSave)}</button>
+            </form>
+            ${errors.ap ? `<div class="p-2.5 rounded-xl bg-red-600 text-white text-xs font-bold">${esc(errors.ap)}</div>` : ''}
+            <p class="text-[11px] ${c.muted}">${esc(p.apRef)}</p>
+            ${renderApertureChart()}
+            ${apSort.length ? `<div class="flex flex-wrap gap-2 pt-1">${apSort.slice(0, 6).map((a) => `
+              <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border text-xs ${c.sub} ${a.isExample ? 'is-example-card' : ''}">
+                <strong>${a.mm} mm</strong> <span class="${c.muted}">${esc(a.date)}</span> ${exBadge(a.isExample)}
+                <button type="button" data-action="del-item" data-arr="apertureLogs" data-id="${a.id}" class="text-slate-400 hover:text-red-500">×</button>
+              </span>`).join('')}</div>` : ''}
+          </div>
+        </div>`;
+    };
+
+    const renderGi = () => {
+      const t = T[prefs.lang], g = t.gi, c = th(), td = getLocalDate(0);
+      const mRem = timers.mealEnd ? Math.max(0, Math.floor((timers.mealEnd - Date.now()) / 1000)) : 0;
+      const tMed = data.medLogsByDate[td] || {};
+      return `
+        <div class="space-y-5">
+          <div><h2 class="text-2xl font-extrabold">${esc(g.title)}</h2><p class="text-sm ${c.muted}">${esc(g.sub)}</p></div>
+          ${renderGuide('gi', g.guide)}
+
+          <div class="rounded-2xl border p-5 space-y-4 ${c.card}">
+            <div><h3 class="font-bold text-lg">${esc(g.upTitle)}</h3><p class="text-xs ${c.muted}">${esc(g.upSub)}</p></div>
+            ${timers.mealEnd ? `
+              <div class="rounded-2xl border p-5 text-center space-y-2 ${c.sub}">
+                <div data-live="meal" class="text-4xl font-black font-mono tabular-nums text-teal-600">${mRem > 0 ? fmtDur(mRem) : '00:00'}</div>
+                <p class="text-sm font-bold">${mRem > 0 ? `${esc(t.home.safeAt)} ${fmtClock(timers.mealEnd)}` : esc(g.upDone)}</p>
+                <button type="button" data-action="meal-stop" class="min-h-[42px] px-5 rounded-xl bg-slate-800 text-white font-bold text-sm">${esc(g.stopBtn)}</button>
+              </div>` : `
+              <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                ${[2, 2.5, 3, 3.5].map((hrs) => `<button type="button" data-action="meal-start" data-hrs="${hrs}" class="min-h-[46px] px-3 rounded-2xl bg-teal-700 text-white font-bold text-xs sm:text-sm">${esc(g.ateBtn)} (${hrs}h)</button>`).join('')}
+              </div>`}
+            <ul class="pt-3 border-t space-y-1 text-xs sm:text-sm ${c.div}">${g.habits.map((hb) => `<li class="flex items-start gap-2">${ic('check', 15)}<span>${esc(hb)}</span></li>`).join('')}</ul>
+          </div>
+
+          <div class="rounded-2xl border p-5 space-y-3 ${c.card}">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div><h3 class="font-bold text-lg">${esc(g.medTitle)}</h3><p class="text-xs ${c.muted}">${esc(g.medSub)}</p></div>
+              ${data.meds.length ? `<button type="button" data-action="med-reset" class="px-3 py-1.5 rounded-xl border text-xs font-bold ${c.sub}">${esc(g.resetMeds)}</button>` : ''}
+            </div>
+            ${!data.meds.length ? `<p class="text-sm ${c.muted}">${esc(g.noMeds)}</p>` : `<div class="space-y-2">${data.meds.map((m) => {
+              const tk = Boolean(tMed[m.id]);
+              return `<div class="rounded-xl border p-3 flex items-center justify-between gap-2 ${c.sub} ${m.isExample ? 'is-example-card' : ''}">
+                <button type="button" data-action="med-toggle" data-id="${m.id}" class="flex-1 flex items-center gap-3 text-left">
+                  <span class="w-6 h-6 rounded-lg border flex items-center justify-center shrink-0 ${tk ? 'bg-emerald-600 border-emerald-600 text-white' : 'border-slate-400'}">${tk ? ic('check', 15) : ''}</span>
+                  <div><div class="font-bold text-sm ${tk ? 'line-through opacity-60' : ''}">${esc(m.name)} ${exBadge(m.isExample)}</div><div class="text-xs ${c.muted}">${esc(t.medTimings[m.timingKey] || m.timing || '')}</div></div>
+                </button>
+                <button type="button" data-action="del-item" data-arr="meds" data-id="${m.id}" class="p-2 text-slate-400 hover:text-red-500">${ic('trash', 16)}</button>
+              </div>`;
+            }).join('')}</div>`}
+            <form id="form-med" class="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
+              <input type="text" data-draft="medName" value="${esc(drafts.medName)}" placeholder="${esc(g.medPh)}" class="min-h-[44px] px-3 rounded-xl border text-sm ${c.inp}"/>
+              <select data-draft="medTiming" class="min-h-[44px] px-3 rounded-xl border text-sm ${c.inp}">
+                ${Object.entries(t.medTimings).map(([k, lbl]) => `<option value="${k}" ${drafts.medTiming === k ? 'selected' : ''}>${esc(lbl)}</option>`).join('')}
+              </select>
+              <button type="submit" class="min-h-[44px] px-4 rounded-xl bg-teal-700 text-white font-bold text-sm">${esc(g.addMed)}</button>
+            </form>
+          </div>
+
+          <form id="form-chk" class="rounded-2xl border p-5 space-y-4 ${c.card}">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <h3 class="font-bold text-lg">${esc(g.chkTitle)}</h3>
+              <button type="button" data-action="voice-toggle" class="min-h-[40px] px-3.5 rounded-xl text-white text-xs font-bold flex items-center gap-1.5 ${voiceOn ? 'bg-red-600 animate-pulse' : 'bg-sky-600'}">${ic('mic', 15)} ${esc(voiceOn ? g.voiceOff : g.voiceOn)}</button>
+            </div>
+            ${Object.entries(g.metrics).map(([k, lbl]) => `<div><div class="flex justify-between text-xs font-bold mb-1"><span>${esc(lbl)}</span><span class="text-teal-600">${drafts.chk[k]}/10</span></div>${renderScale(`chk.${k}`, drafts.chk[k], 'teal')}</div>`).join('')}
+            <button type="button" data-action="chk-dysph" class="w-full min-h-[44px] px-3 rounded-xl border text-left text-xs font-semibold flex items-center gap-2 ${drafts.chk.dysphagia ? c.amber : c.sub}">
+              <span class="w-5 h-5 rounded border flex items-center justify-center shrink-0 ${drafts.chk.dysphagia ? 'bg-amber-600 border-amber-600 text-white' : 'border-slate-400'}">${drafts.chk.dysphagia ? ic('check', 13) : ''}</span>
+              <span>${esc(g.dysph)}</span>
+            </button>
+            <textarea rows="3" data-draft="chk.notes" placeholder="${esc(voiceOn ? g.voiceWait : g.notesPh)}" class="w-full rounded-xl border p-3 text-sm ${c.inp}">${esc(drafts.chk.notes)}</textarea>
+            <button type="submit" class="w-full min-h-[48px] rounded-2xl bg-teal-700 text-white font-bold">${esc(g.saveChk)}</button>
+          </form>
+
+          <div class="rounded-2xl border p-5 ${c.card}">
+            <h3 class="font-bold mb-3">${esc(g.hist)}</h3>
+            ${!data.dailyCheckins.length ? `<p class="text-sm ${c.muted}">${esc(g.empty)}</p>` : `<div class="space-y-2">${data.dailyCheckins.slice(0, 10).map((x) => `
+              <div class="rounded-xl border p-3 flex items-start justify-between gap-2 ${c.sub} ${x.isExample ? 'is-example-card' : ''}">
+                <div class="text-xs space-y-1">
+                  <div class="flex items-center gap-2"><strong class="text-sm">${esc(x.date)}</strong> ${exBadge(x.isExample)}</div>
+                  <div class="flex flex-wrap gap-2"><span>${esc(g.metrics.pain)}: <strong>${x.pain}</strong></span><span>${esc(g.metrics.fatigue)}: <strong>${x.fatigue}</strong></span><span>${esc(g.metrics.reflux)}: <strong>${x.reflux}</strong></span><span>${esc(g.metrics.sicca)}: <strong>${x.sicca}</strong></span></div>
+                  ${x.notes ? `<p class="italic ${c.muted}">${esc(x.notes)}</p>` : ''}
+                </div>
+                <button type="button" data-action="del-item" data-arr="dailyCheckins" data-id="${x.id}" class="p-2 text-slate-400 hover:text-red-500">${ic('trash', 16)}</button>
+              </div>`).join('')}</div>`}
+          </div>
+        </div>`;
+    };
+
+    const renderReport = () => {
+      const t = T[prefs.lang], rp = t.rep, c = th(), s = getReportStats(), p = data.profile;
+      return `
+        <div class="space-y-5">
+          <div class="no-print"><h2 class="text-2xl font-extrabold">${esc(rp.title)}</h2><p class="text-sm ${c.muted}">${esc(rp.sub)}</p></div>
+
+          <!-- Toolbar -->
+          <div class="no-print rounded-2xl border p-4 space-y-3 ${c.card}">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex flex-wrap items-center gap-1.5">
+                <span class="text-xs font-bold ${c.muted}">${esc(rp.period)}</span>
+                ${[7, 30, 0].map((d) => `<button type="button" data-action="rep-days" data-val="${d}" class="px-3 py-1.5 rounded-xl border text-xs font-bold ${reportDays === d ? 'bg-teal-700 text-white border-teal-700' : c.sub}">${esc(rp.periods[String(d)])}</button>`).join('')}
+              </div>
+              <button type="button" data-action="toggle-hide-ex" class="px-3 py-1.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 ${prefs.hideExRep ? 'bg-teal-700 text-white border-teal-700' : c.sub}">
+                ${prefs.hideExRep ? ic('check', 13) : ''} ${esc(rp.hideEx)}
+              </button>
+            </div>
+            <div class="flex flex-wrap gap-2">
+              <button type="button" data-action="print-rep" class="min-h-[40px] px-3.5 rounded-xl bg-teal-700 text-white text-xs font-bold flex items-center gap-1.5">${ic('printer', 15)} ${esc(rp.printRep)}</button>
+              <button type="button" data-action="print-sos" class="min-h-[40px] px-3.5 rounded-xl bg-red-600 text-white text-xs font-bold flex items-center gap-1.5">${ic('idCard', 15)} ${esc(rp.printSos)}</button>
+              <button type="button" data-action="copy-sum" class="min-h-[40px] px-3.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 ${c.sub}">${ic('copy', 15)} ${esc(rp.copy)}</button>
+            </div>
+          </div>
+
+          <!-- Inline ER/Dental SOS Card -->
+          <div class="print-clean rounded-2xl border-2 border-red-600 p-5 ${c.red}">
+            <div class="flex flex-wrap items-center justify-between gap-2 pb-2.5 mb-3 border-b border-red-300/60">
+              <div class="flex items-center gap-2 font-extrabold text-base">${ic('idCard', 20)} ${esc(rp.erTitle)}</div>
+              <div class="flex items-center gap-2">
+                <span class="px-2.5 py-0.5 rounded-full bg-red-600 text-white text-[10px] font-black">${esc(rp.erBadge)}</span>
+                <button type="button" data-action="open-sos" class="no-print px-2.5 py-1 rounded-lg bg-red-600 text-white text-xs font-bold">${esc(rp.openSos)}</button>
+              </div>
+            </div>
+            <div id="er-card-inline">${renderErBody(false)}</div>
+          </div>
+
+          <!-- Structured Clinical Visit Summary -->
+          <div class="print-clean rounded-2xl border p-5 space-y-4 ${c.card}">
+            <div class="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b ${c.div}">
+              <h3 class="text-lg font-extrabold">${esc(rp.sumTitle)}</h3>
+              <span class="text-xs font-bold ${c.muted}">${esc(rp.periods[String(reportDays)])} · ${getLocalDate(0)}</span>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+              <div class="p-3 rounded-xl border ${c.sub}"><div class="font-bold text-teal-600 mb-1">${esc(rp.s1)}</div><div>${s.rLogs.length} ep · ${s.avgRayDur} min · RCS ${s.avgRcs}</div></div>
+              <div class="p-3 rounded-xl border ${c.sub}"><div class="font-bold text-teal-600 mb-1">${esc(rp.s2)}</div><div>${s.activeU.length} active · ${s.infU.length} alert(s)</div></div>
+              <div class="p-3 rounded-xl border ${c.sub}"><div class="font-bold text-teal-600 mb-1">${esc(rp.s3)}</div><div class="${s.bpHigh ? 'text-red-600 font-black' : ''}">${s.latestBp ? `${s.latestBp.sys}/${s.latestBp.dia} mmHg` : '—'}</div></div>
+              <div class="p-3 rounded-xl border ${c.sub}"><div class="font-bold text-teal-600 mb-1">${esc(rp.s4)}</div><div>${s.sess.length} · ${s.lastAp ? `${s.lastAp.mm} mm` : '—'}</div></div>
+              <div class="sm:col-span-2 p-3 rounded-xl border ${c.sub}"><div class="font-bold text-teal-600 mb-1">${esc(rp.s5)}</div><div>Borg ${s.avgBorg}/10 · ${s.avgWalk} · SpO2: ${s.relSpo2 ? `${s.relSpo2.spo2Rest || '—'}→${s.relSpo2.spo2Post || '—'}%` : '—'}${s.flagged.length ? ` · ${esc(s.flagged.join(', '))}` : ''}</div></div>
+            </div>
+            <div>
+              <div class="font-bold text-xs text-teal-600 mb-1.5">${esc(rp.s6)} ${exBadge(data.impactScores.isExample)}</div>
+              <div class="grid grid-cols-2 sm:grid-cols-5 gap-1.5 text-xs">
+                ${Object.entries(rp.domains).map(([k, lbl]) => `<div class="px-2.5 py-1.5 rounded-lg border flex justify-between ${c.sub}"><span class="truncate mr-1">${esc(lbl)}</span><strong>${data.impactScores[k] || 0}</strong></div>`).join('')}
+              </div>
+            </div>
+            <div>
+              <div class="font-bold text-xs text-teal-600 mb-1">${esc(rp.s7)}</div>
+              ${!s.prompts.length ? `<p class="text-xs ${c.muted}">${esc(rp.noQ)}</p>` : `<ul class="list-disc list-inside text-xs space-y-1">${s.prompts.map((q) => `<li>${esc(q)}</li>`).join('')}</ul>`}
+            </div>
+            <p class="text-[11px] pt-2 border-t ${c.div} ${c.muted}">${esc(rp.sumDisc)}</p>
+          </div>
+
+          <!-- BP & SRC Watch -->
+          <div class="no-print rounded-2xl border p-5 space-y-4 ${c.card}">
+            <div><h3 class="font-bold text-lg">${esc(rp.bpTitle)}</h3><p class="text-xs ${c.muted}">${esc(rp.bpSub)}</p></div>
+            ${p.onSteroids ? `<div class="p-3 rounded-xl border text-xs font-bold ${c.amber}">${esc(rp.bpSteroid)}</div>` : ''}
+            ${s.bpHigh ? `<div class="p-3 rounded-xl bg-red-600 text-white text-xs font-bold">${esc(rp.bpHigh)}</div>` : ''}
+            <form id="form-bp" class="grid grid-cols-2 sm:grid-cols-3 gap-2.5 items-end">
+              <div><label class="block text-xs font-bold mb-1">${esc(rp.sys)}</label><input type="number" min="40" max="300" data-draft="bp.sys" value="${esc(drafts.bp.sys)}" placeholder="120" class="w-full min-h-[44px] px-3 rounded-xl border font-bold ${c.inp}"/></div>
+              <div><label class="block text-xs font-bold mb-1">${esc(rp.dia)}</label><input type="number" min="30" max="200" data-draft="bp.dia" value="${esc(drafts.bp.dia)}" placeholder="80" class="w-full min-h-[44px] px-3 rounded-xl border font-bold ${c.inp}"/></div>
+              <button type="submit" class="col-span-2 sm:col-span-1 min-h-[44px] rounded-xl bg-teal-700 text-white font-bold text-sm">${esc(rp.saveBp)}</button>
+            </form>
+            ${errors.bp ? `<div class="p-2.5 rounded-xl bg-red-600 text-white text-xs font-bold">${esc(errors.bp)}</div>` : ''}
+            ${renderBpChart()}
+            ${!data.bpLogs.length ? `<p class="text-sm ${c.muted}">${esc(rp.noBp)}</p>` : `<div class="space-y-2">${data.bpLogs.slice(0, 8).map((b) => `
+              <div class="rounded-xl border px-3 py-2 flex items-center justify-between text-xs ${c.sub} ${b.isExample ? 'is-example-card' : ''}">
+                <div class="flex items-center gap-2"><strong>${esc(b.date)} · ${esc(b.time)}</strong><span class="font-black text-sm ${isBpAlert(b) ? 'text-red-600' : ''}">${b.sys}/${b.dia} mmHg</span> ${exBadge(b.isExample)}</div>
+                <button type="button" data-action="del-item" data-arr="bpLogs" data-id="${b.id}" class="p-1.5 text-slate-400 hover:text-red-500">${ic('trash', 15)}</button>
+              </div>`).join('')}</div>`}
+          </div>
+
+          <!-- Weekly 10-Domain Impact -->
+          <div class="no-print rounded-2xl border p-5 space-y-3 ${c.card} ${data.impactScores.isExample ? 'is-example-card' : ''}">
+            <div class="flex items-center gap-2"><h3 class="font-bold text-lg">${esc(rp.impTitle)}</h3>${exBadge(data.impactScores.isExample)}</div>
+            <p class="text-xs ${c.muted}">${esc(rp.impSub)}</p>
+            ${Object.entries(rp.domains).map(([k, lbl]) => `<div><div class="flex justify-between text-xs font-bold mb-1"><span>${esc(lbl)}</span><span class="text-teal-600">${data.impactScores[k] || 0}/10</span></div>${renderScale(`imp.${k}`, data.impactScores[k] || 0, 'teal')}</div>`).join('')}
+          </div>
+
+          <!-- Editable Local Profile -->
+          <div id="profile-card" class="no-print rounded-2xl border p-5 space-y-3 ${c.card} ${p.isExample ? 'is-example-card' : ''}">
+            <div class="flex items-center gap-2"><h3 class="font-bold">${esc(rp.profTitle)}</h3><span id="profile-ex-badge">${exBadge(p.isExample)}</span></div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
+              <div><label class="block text-xs font-bold mb-1">${esc(rp.pName)}</label><input type="text" data-profile="name" value="${esc(p.name)}" class="w-full min-h-[42px] px-3 rounded-xl border ${c.inp}"/></div>
+              <div><label class="block text-xs font-bold mb-1">${esc(rp.pSub)}</label><select data-profile="subtypeKey" class="w-full min-h-[42px] px-3 rounded-xl border ${c.inp}">${Object.entries(t.subtypes).map(([k, lbl]) => `<option value="${k}" ${p.subtypeKey === k ? 'selected' : ''}>${esc(lbl)}</option>`).join('')}</select></div>
+              <div><label class="block text-xs font-bold mb-1">${esc(rp.pDoc)}</label><input type="text" data-profile="doctor" value="${esc(p.doctor)}" class="w-full min-h-[42px] px-3 rounded-xl border ${c.inp}"/></div>
+              <div><label class="block text-xs font-bold mb-1">${esc(rp.pEm)}</label><input type="text" data-profile="emergencyContact" value="${esc(p.emergencyContact)}" class="w-full min-h-[42px] px-3 rounded-xl border ${c.inp}"/></div>
+              <div><label class="block text-xs font-bold mb-1">${esc(rp.pBSys)}</label><input type="number" data-profile="baselineSys" value="${esc(p.baselineSys)}" placeholder="120" class="w-full min-h-[42px] px-3 rounded-xl border ${c.inp}"/></div>
+              <div><label class="block text-xs font-bold mb-1">${esc(rp.pBDia)}</label><input type="number" data-profile="baselineDia" value="${esc(p.baselineDia)}" placeholder="75" class="w-full min-h-[42px] px-3 rounded-xl border ${c.inp}"/></div>
+              <div class="sm:col-span-2"><label class="block text-xs font-bold mb-1">${esc(rp.pAll)}</label><input type="text" data-profile="allergies" value="${esc(p.allergies)}" class="w-full min-h-[42px] px-3 rounded-xl border ${c.inp}"/></div>
+            </div>
+            <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <span class="text-xs font-bold">${esc(rp.pSter)}</span>
+              <div class="flex gap-2">
+                <button type="button" data-action="prof-steroid" data-val="1" class="px-4 min-h-[38px] rounded-xl border text-xs font-bold ${p.onSteroids ? 'bg-amber-600 text-white border-amber-600' : c.sub}">${esc(rp.yes)}</button>
+                <button type="button" data-action="prof-steroid" data-val="0" class="px-4 min-h-[38px] rounded-xl border text-xs font-bold ${!p.onSteroids ? 'bg-teal-700 text-white border-teal-700' : c.sub}">${esc(rp.no)}</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Portugal Support Resources -->
+          <div class="no-print rounded-2xl border p-5 space-y-2 ${c.card}">
+            <h3 class="font-bold">${esc(rp.resTitle)}</h3>
+            ${rp.resList.map(([nm, dt]) => `<div class="p-3 rounded-xl border text-xs sm:text-sm ${c.sub}"><div class="font-bold">${esc(nm)}</div><div class="${c.muted}">${esc(dt)}</div></div>`).join('')}
+          </div>
+
+          <!-- Backup / Import / Examples / Reset -->
+          <div class="no-print rounded-2xl border p-5 space-y-3 ${c.card}">
+            <div class="flex flex-wrap gap-2">
+              <button type="button" data-action="export-json" class="min-h-[42px] px-4 rounded-xl bg-slate-800 text-white text-xs font-bold flex items-center gap-1.5">${ic('download', 15)} ${esc(rp.exportBtn)}</button>
+              <label class="min-h-[42px] px-4 rounded-xl border text-xs font-bold flex items-center gap-1.5 cursor-pointer ${c.sub}">${ic('upload', 15)} ${esc(rp.importBtn)}<input id="import-file" type="file" accept=".json,application/json" class="hidden"/></label>
+              <button type="button" data-action="ask-load-ex" class="min-h-[42px] px-4 rounded-xl border text-xs font-bold ${c.amber}">${esc(rp.loadExBtn)}</button>
+              <button type="button" data-action="ask-reset" class="min-h-[42px] px-4 rounded-xl border text-xs font-bold text-red-600 ${c.red}">${esc(rp.resetBtn)}</button>
+            </div>
+            ${confirmAct === 'reset' ? `<div id="confirm-box" class="p-4 rounded-xl border space-y-2.5 ${c.red}"><p class="text-xs font-bold">${esc(rp.resetAsk)}</p><div class="flex gap-2"><button type="button" data-action="do-reset" class="px-4 py-2 rounded-xl bg-red-600 text-white text-xs font-bold">${esc(rp.confirmYes)}</button><button type="button" data-action="cancel-confirm" class="px-4 py-2 rounded-xl border text-xs font-bold ${c.sub}">${esc(rp.cancel)}</button></div></div>` : ''}
+            ${confirmAct === 'loadEx' ? `<div id="confirm-box" class="p-4 rounded-xl border space-y-2.5 ${c.amber}"><p class="text-xs font-bold">${esc(rp.loadAsk)}</p><div class="flex gap-2"><button type="button" data-action="do-load-ex" class="px-4 py-2 rounded-xl bg-amber-600 text-white text-xs font-bold">${esc(rp.confirmYes)}</button><button type="button" data-action="cancel-confirm" class="px-4 py-2 rounded-xl border text-xs font-bold ${c.sub}">${esc(rp.cancel)}</button></div></div>` : ''}
+          </div>
+        </div>`;
+    };
+
+    // =========================================================================
+    // 11. MODALS (ZERO stopPropagation BUGS — ALL BUTTONS WORK!)
+    // =========================================================================
+    const renderModal = () => {
+      const t = T[prefs.lang], c = th();
+      if (modal === 'sos') {
+        const rp = t.rep;
+        return `
+          <div class="modal-backdrop print-sos-modal fixed inset-0 z-50 bg-red-950/90 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5 overflow-y-auto" role="dialog" aria-modal="true" aria-label="${esc(rp.erTitle)}" data-action="backdrop-close">
+            <div class="sos-modal-card max-w-xl w-full max-h-[92vh] overflow-y-auto rounded-3xl bg-white text-slate-950 border-4 border-red-600 p-5 sm:p-7 space-y-4 shadow-2xl my-auto">
+              <div class="flex items-start justify-between gap-3 border-b-2 border-red-200 pb-3">
+                <div>
+                  <span class="inline-block px-3 py-0.5 rounded-full bg-red-600 text-white text-[11px] font-black mb-1.5">${esc(rp.erBadge)}</span>
+                  <h2 class="text-xl sm:text-2xl font-black text-red-700 leading-tight">${esc(rp.erTitle)}</h2>
+                </div>
+                <button type="button" data-action="close-modal" aria-label="${esc(t.ctrl.close)}" class="no-print p-2.5 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-900 shrink-0">${ic('x', 22)}</button>
+              </div>
+              ${renderErBody(true)}
+              <div class="no-print flex flex-wrap gap-2.5 pt-2">
+                <button type="button" data-action="print-sos" class="flex-1 min-h-[48px] px-4 rounded-2xl bg-red-600 hover:bg-red-700 text-white font-extrabold text-sm flex items-center justify-center gap-2">${ic('printer', 17)} ${esc(rp.printSos)}</button>
+                <button type="button" data-action="close-modal" class="flex-1 min-h-[48px] px-4 rounded-2xl bg-slate-900 hover:bg-slate-800 text-white font-extrabold text-sm">${esc(t.ctrl.close)}</button>
+              </div>
+            </div>
+          </div>`;
+      }
+      if (modal === 'flags') {
+        const rf = t.flags;
+        return `
+          <div class="modal-backdrop no-print fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto" role="dialog" aria-modal="true" aria-label="${esc(rf.title)}" data-action="backdrop-close">
+            <div class="max-w-lg w-full max-h-[88vh] overflow-y-auto rounded-3xl border p-6 space-y-4 shadow-2xl my-auto ${c.card}">
+              <div class="flex items-start justify-between gap-3">
+                <div class="flex items-center gap-2 text-red-600">${ic('alert', 22)}<h2 class="text-lg font-extrabold">${esc(rf.title)}</h2></div>
+                <button type="button" data-action="close-modal" aria-label="${esc(t.ctrl.close)}" class="p-2 rounded-xl border ${c.sub}">${ic('x', 18)}</button>
+              </div>
+              <p class="text-sm ${c.muted}">${esc(rf.sub)}</p>
+              <div class="p-3 rounded-2xl bg-red-600 text-white text-xs font-bold">${esc(rf.banner)}</div>
+              <div class="space-y-2.5">${rf.items.map(([ti, dt]) => `<div class="p-3.5 rounded-2xl border space-y-1 ${c.red}"><div class="font-bold text-sm">${esc(ti)}</div><p class="text-xs leading-relaxed">${esc(dt)}</p></div>`).join('')}</div>
+              <button type="button" data-action="close-modal" class="w-full min-h-[46px] rounded-2xl bg-teal-700 hover:bg-teal-800 text-white font-bold">${esc(t.ctrl.close)}</button>
+            </div>
+          </div>`;
+      }
+      return '';
+    };
+
+    // =========================================================================
+    // 12. MAIN RENDER & SCROLL-TO-TOP
+    // =========================================================================
+    const NAV_ITEMS = [
+      ['overview', 'home'], ['raynauds', 'thermometer'], ['hands', 'hand'],
+      ['lungs', 'lungs'], ['exercises', 'activity'], ['giHealth', 'utensils'], ['report', 'fileText'],
+    ];
+
+    const scrollTopAll = () => {
+      try { window.scrollTo(0, 0); } catch {}
+      document.documentElement.scrollTop = 0;
+      document.body.scrollTop = 0;
+    };
+
+    const render = (scrollToTop = false) => {
+      const t = T[prefs.lang], c = th();
+      document.documentElement.lang = prefs.lang === 'pt' ? 'pt-PT' : 'en';
+      document.documentElement.classList.toggle('large-touch', prefs.largeTouch);
+      document.body.className = `min-h-screen overflow-x-hidden transition-colors duration-200 ${c.body}`;
+      document.body.style.overflow = modal ? 'hidden' : '';
+
+      const raySec = timers.rayStart ? Math.floor((Date.now() - timers.rayStart) / 1000) : 0;
+      const mealSec = timers.mealEnd ? Math.max(0, Math.floor((timers.mealEnd - Date.now()) / 1000)) : 0;
+      const walkSec = getWalkElapsed();
+      const anyTimer = Boolean(timers.rayStart || timers.mealEnd || isWalkActive());
+      const anyEx = hasAnyExample();
+
+      const viewHtml = activeTab === 'overview' ? renderOverview()
+        : activeTab === 'raynauds' ? renderRaynauds()
+        : activeTab === 'hands' ? renderHands()
+        : activeTab === 'lungs' ? renderLungs()
+        : activeTab === 'exercises' ? renderPhysio()
+        : activeTab === 'giHealth' ? renderGi()
+        : renderReport();
+
+      document.getElementById('root').innerHTML = `
+        <div id="toast-slot"></div>
+        <div id="app-shell">
+          <!-- Sticky Header -->
+          <header class="no-print sticky top-0 z-30 border-b backdrop-blur-md ${c.hdr}">
+            <div class="max-w-6xl mx-auto px-3 sm:px-4 py-2.5 flex items-center justify-between gap-2">
+              <div class="flex items-center gap-2.5 min-w-0">
+                <div class="w-9 h-9 rounded-2xl bg-teal-700 text-white flex items-center justify-center shrink-0">${ic('heart', 19)}</div>
+                <div class="min-w-0">
+                  <h1 class="font-extrabold text-base leading-tight truncate">${esc(t.app)}</h1>
+                  <p class="text-[11px] truncate hidden sm:block ${c.muted}">${esc(t.tag)}</p>
+                </div>
+              </div>
+              <div class="flex items-center gap-1.5 shrink-0">
+                <button type="button" data-action="open-sos" class="min-h-[38px] px-2.5 sm:px-3 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-extrabold flex items-center gap-1">${ic('idCard', 15)} <span class="hidden sm:inline">${esc(t.ctrl.sos)}</span><span class="sm:hidden">SOS</span></button>
+                <button type="button" data-action="open-flags" class="min-h-[38px] px-2.5 rounded-xl border text-xs font-bold flex items-center gap-1 ${c.red}">${ic('alert', 14)} <span class="hidden md:inline">${esc(t.ctrl.flags)}</span></button>
+                <button type="button" data-action="toggle-large" title="${esc(t.ctrl.large)}" class="min-h-[38px] px-2.5 rounded-xl border text-xs font-extrabold ${prefs.largeTouch ? 'bg-teal-700 text-white border-teal-700' : c.sub}">A+</button>
+                <button type="button" data-action="toggle-lang" class="min-h-[38px] px-2.5 rounded-xl border text-xs font-extrabold ${c.sub}">${prefs.lang === 'pt' ? 'EN' : 'PT'}</button>
+                <button type="button" data-action="toggle-sound" class="min-h-[38px] min-w-[38px] rounded-xl border flex items-center justify-center ${c.sub}">${ic(prefs.sound ? 'vol' : 'volOff', 15)}</button>
+                <button type="button" data-action="toggle-dark" class="min-h-[38px] min-w-[38px] rounded-xl border flex items-center justify-center ${c.sub}">${ic(prefs.dark ? 'sun' : 'moon', 15)}</button>
+              </div>
+            </div>
+            ${anyTimer ? `
+              <div class="border-t px-4 py-2 text-xs ${c.amber}">
+                <div class="max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-2">
+                  ${timers.rayStart ? `<div class="flex items-center gap-2 font-bold"><span>${esc(t.home.rayLive)}: <span data-live="ray" class="font-mono">${fmtDur(raySec)}</span></span><button type="button" data-action="toggle-ray-timer" class="px-2.5 py-1 rounded-lg bg-amber-600 text-white">${esc(t.ray.stop)}</button></div>` : ''}
+                  ${isWalkActive() ? `<div class="flex items-center gap-2 font-bold"><span>${esc(t.home.walkLive)}: <span data-live="walk" class="font-mono">${fmtDur(walkSec)}</span> / 06:00</span><button type="button" data-action="walk-stop" class="px-2.5 py-1 rounded-lg bg-sky-600 text-white">${esc(t.lungs.stopLog)}</button></div>` : ''}
+                  ${timers.mealEnd ? `<div class="flex items-center gap-2 font-bold"><span>${esc(t.home.mealLive)}: <span data-live="meal" class="font-mono">${fmtDur(mealSec)}</span> (${fmtClock(timers.mealEnd)})</span><button type="button" data-action="meal-stop" class="px-2.5 py-1 rounded-lg bg-slate-800 text-white">${esc(t.gi.stopBtn)}</button></div>` : ''}
+                </div>
+              </div>` : ''}
+          </header>
+
+          <div class="max-w-6xl mx-auto px-3 sm:px-4 pt-5 pb-28 md:pb-12 flex flex-col md:flex-row gap-6">
+            <!-- Desktop Sidebar -->
+            <aside class="no-print hidden md:flex flex-col w-48 shrink-0 gap-1.5 sticky top-20 self-start">
+              ${NAV_ITEMS.map(([id, icon]) => `<button type="button" data-action="nav" data-tab="${id}" class="min-h-[44px] px-3.5 rounded-2xl font-bold text-sm flex items-center gap-2.5 text-left transition ${activeTab === id ? 'bg-teal-700 text-white shadow-sm' : prefs.dark ? 'text-slate-300 hover:bg-slate-800' : 'text-slate-600 hover:bg-white'}">${ic(icon, 18)} <span>${esc(t.nav[id])}</span></button>`).join('')}
+            </aside>
+
+            <!-- Main Content -->
+            <main class="flex-1 min-w-0 space-y-5">
+              ${storageWarn ? `<div class="no-print p-3 rounded-2xl border text-xs font-bold ${c.amber}">${esc(t.quotaWarn)}</div>` : ''}
+              ${anyEx ? `
+                <div class="no-print rounded-2xl border p-3.5 flex flex-wrap items-center justify-between gap-2.5 text-xs ${c.amber}">
+                  <span class="flex-1 min-w-[200px] leading-relaxed">${exBadge(true)} ${esc(t.exBanner)}</span>
+                  <button type="button" data-action="clear-ex" class="shrink-0 px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-extrabold">${esc(t.clearExBtn)}</button>
+                </div>` : ''}
+              ${viewHtml}
+              <footer class="no-print mt-8 pt-4 border-t text-[11px] leading-relaxed ${c.div} ${c.muted}">${esc(t.footer)}</footer>
+            </main>
+          </div>
+
+          <!-- Mobile Bottom Nav -->
+          <nav class="no-print md:hidden fixed bottom-0 inset-x-0 z-30 border-t px-1.5 pt-1.5 pb-[max(0.4rem,env(safe-area-inset-bottom))] flex gap-1 overflow-x-auto backdrop-blur-md ${c.hdr}">
+            ${NAV_ITEMS.map(([id, icon]) => `<button type="button" data-action="nav" data-tab="${id}" class="min-w-[64px] flex-1 min-h-[52px] rounded-xl flex flex-col items-center justify-center gap-1 shrink-0 ${activeTab === id ? 'bg-teal-700 text-white' : c.muted}">${ic(icon, 18)}<span class="text-[10px] font-bold leading-none truncate px-0.5">${esc(t.nav[id])}</span></button>`).join('')}
+          </nav>
+        </div>
+        ${renderModal()}
+      `;
+
+      renderToast();
+      if (scrollToTop) { scrollTopAll(); requestAnimationFrame(scrollTopAll); }
+    };
+
+    // =========================================================================
+    // 13. TIMERS (FOCUS-SAFE LIVE DOM UPDATES)
+    // =========================================================================
+    setInterval(() => {
+      const now = Date.now();
+      if (timers.rayStart) {
+        const txt = fmtDur(Math.floor((now - timers.rayStart) / 1000));
+        document.querySelectorAll('[data-live="ray"]').forEach((el) => { el.textContent = txt; });
+      }
+      if (timers.mealEnd) {
+        const rem = Math.max(0, Math.floor((timers.mealEnd - now) / 1000));
+        document.querySelectorAll('[data-live="meal"]').forEach((el) => { el.textContent = fmtDur(rem); });
+        if (rem === 0 && !mealNotified) { mealNotified = true; chime(587, 0.5, prefs.sound); showToast(T[prefs.lang].toast.mealDone); render(); }
+      }
+      if (timers.walkStart && !timers.walkPaused) {
+        const sec = getWalkElapsed();
+        document.querySelectorAll('[data-live="walk"]').forEach((el) => { el.textContent = fmtDur(sec); });
+        const bar = document.querySelector('[data-live="walk-bar"]');
+        if (bar) bar.style.width = `${Math.min(100, (sec / WALK_CAP_SEC) * 100)}%`;
+        if (sec >= WALK_CAP_SEC && !walkNotified) { walkNotified = true; chime(659, 0.55, prefs.sound); showToast(T[prefs.lang].toast.walkDone); }
+      }
+    }, 1000);
+
+    const syncPhysioLoop = () => {
+      if (pInterval) { clearInterval(pInterval); pInterval = null; }
+      if (!pRunning) return;
+      pInterval = setInterval(() => {
+        if (pLeft > 0) {
+          pLeft -= 1;
+          const el = document.querySelector('[data-live="physio"]');
+          if (el) el.textContent = `${pLeft}s`;
+          return;
+        }
+        chime(528, 0.35, prefs.sound);
+        const list = ROUTINES[pGroup], cur = list[pStep];
+        if (pRep < cur.reps) { pRep += 1; pLeft = cur.dur; }
+        else if (pStep < list.length - 1) { pStep += 1; pRep = 1; pLeft = list[pStep].dur; }
+        else {
+          pRunning = false; syncPhysioLoop(); pStep = 0; pRep = 1; pLeft = list[0].dur;
+          data.physioSessions.unshift({ id: uid('ps'), isExample: false, date: getLocalDate(0), type: pGroup });
+          saveData(); showToast(T[prefs.lang].toast.session);
+        }
+        render();
+      }, 1000);
+    };
+
+    const closeModal = () => { modal = null; document.body.classList.remove('print-sos-only'); render(); };
+    const runPrint = (sosOnly) => {
+      if (sosOnly) { modal = 'sos'; render(); document.body.classList.add('print-sos-only'); }
+      else { modal = null; document.body.classList.remove('print-sos-only'); render(); }
+      setTimeout(() => { try { window.print(); } catch {} }, 80);
+    };
+    window.addEventListener('afterprint', () => document.body.classList.remove('print-sos-only'));
+
+    // =========================================================================
+    // 14. EVENT DELEGATION (CLICKS, TYPING, SUBMITS, KEYBOARD)
+    // =========================================================================
+    document.addEventListener('click', async (e) => {
+      const el = e.target.closest('[data-action]');
+      if (!el) return;
+      const act = el.dataset.action, t = T[prefs.lang];
+
+      if (act === 'backdrop-close') { if (e.target === el) closeModal(); return; }
+
+      switch (act) {
+        case 'nav':
+          if (pRunning && el.dataset.tab !== 'exercises') { pRunning = false; syncPhysioLoop(); }
+          if (voiceOn && speechRec && el.dataset.tab !== 'giHealth') { try { speechRec.stop(); } catch {} voiceOn = false; }
+          activeTab = el.dataset.tab; errors = {}; confirmAct = null; render(true);
+          break;
+        case 'open-sos': modal = 'sos'; render(); break;
+        case 'open-flags': modal = 'flags'; render(); break;
+        case 'close-modal': closeModal(); break;
+        case 'print-rep': runPrint(false); break;
+        case 'print-sos': runPrint(true); break;
+        case 'toggle-large': prefs.largeTouch = !prefs.largeTouch; savePrefs(); render(); break;
+        case 'toggle-dark': prefs.dark = !prefs.dark; savePrefs(); render(); break;
+        case 'toggle-sound': prefs.sound = !prefs.sound; savePrefs(); render(); break;
+        case 'toggle-lang': prefs.lang = prefs.lang === 'pt' ? 'en' : 'pt'; savePrefs(); render(); break;
+        case 'toggle-qs': prefs.qsOpen = !prefs.qsOpen; savePrefs(); render(); break;
+        case 'toggle-hide-ex': prefs.hideExRep = !prefs.hideExRep; savePrefs(); render(); break;
+        case 'toggle-guide': openGuides[el.dataset.guide] = !openGuides[el.dataset.guide]; render(); break;
+        case 'set-temp': ambientTemp = Number(el.dataset.temp); render(); break;
+        case 'undo-del': if (toast && toast.undoFn) toast.undoFn(); break;
+        case 'clear-ex': clearExamplesOnly(); break;
+        case 'rep-days': reportDays = Number(el.dataset.val); render(); break;
+
+        // Fill form with realistic example
+        case 'fill-ex':
+          if (el.dataset.form === 'ray') drafts.ray = { date: getLocalDate(0), time: getTimeHM(), durationMin: 12, phases: { white: true, blue: true, red: true }, asymmetric: false, triggerKey: 'cold_air', severity: 5, notes: prefs.lang === 'pt' ? 'Exemplo: mãos arrefeceram ao sair para a rua.' : 'Example: hands chilled stepping outside.' };
+          if (el.dataset.form === 'ulcer') drafts.ulcer = { lesionType: 'ulcer', status: 'healing', diameterMm: '3', pain: 3, infectionSigns: { redness: false, warmth: false, drainage: false, throbbing: false }, careNote: prefs.lang === 'pt' ? 'Exemplo: penso não aderente.' : 'Example: non-adherent dressing.' };
+          if (el.dataset.form === 'lung') drafts.lung = { durationMin: 6, distanceM: '330', borg: 2, spo2Rest: '97', spo2Post: '96', handTemp: 'warm', symptoms: { dryCough: false, ankleSwelling: false, dizziness: false, chestDiscomfort: false }, notes: prefs.lang === 'pt' ? 'Exemplo: caminhada calma em piso plano.' : 'Example: calm flat walk.' };
+          showToast(t.toast.exFilled); render(); break;
+
+        // Accessible 0-10 scales
+        case 'scale': {
+          const sc = el.dataset.scale, val = Number(el.dataset.val);
+          if (sc === 'rcs') { data.rcsByDate[getLocalDate(0)] = { v: val, isExample: false }; saveData(); showToast(t.toast.rcs); }
+          else if (sc === 'raySev') drafts.ray.severity = val;
+          else if (sc === 'ulcPain') drafts.ulcer.pain = val;
+          else if (sc === 'lungBorg') drafts.lung.borg = val;
+          else if (sc.startsWith('chk.')) drafts.chk[sc.slice(4)] = val;
+          else if (sc.startsWith('imp.')) { data.impactScores[sc.slice(4)] = val; data.impactScores.isExample = false; saveData(); }
+          render(); break;
+        }
+
+        // Raynaud's
+        case 'toggle-ray-timer':
+          if (!timers.rayStart) { timers.rayStart = Date.now(); saveTimers(); render(); }
+          else {
+            const m = Math.max(1, Math.round((Date.now() - timers.rayStart) / 60000));
+            timers.rayStart = null; saveTimers();
+            drafts.ray.durationMin = m; drafts.ray.date = getLocalDate(0); drafts.ray.time = getTimeHM();
+            activeTab = 'raynauds'; render(true);
+          }
+          break;
+        case 'discard-ray': timers.rayStart = null; saveTimers(); showToast(t.toast.discarded); render(); break;
+        case 'ray-phase': drafts.ray.phases[el.dataset.key] = !drafts.ray.phases[el.dataset.key]; render(); break;
+        case 'ray-asym': drafts.ray.asymmetric = !drafts.ray.asymmetric; render(); break;
+        case 'ray-trig': drafts.ray.triggerKey = el.dataset.key; render(); break;
+
+        // Hands
+        case 'pick-digit': drafts.digit = el.dataset.digit; render(); break;
+        case 'ulc-type': drafts.ulcer.lesionType = el.dataset.val; render(); break;
+        case 'ulc-stat': drafts.ulcer.status = el.dataset.val; render(); break;
+        case 'ulc-inf': drafts.ulcer.infectionSigns[el.dataset.key] = !drafts.ulcer.infectionSigns[el.dataset.key]; render(); break;
+        case 'ulc-mark': {
+          const item = data.ulcers.find((x) => x.id === el.dataset.id);
+          if (item) { item.status = el.dataset.status; item.updatedAt = getLocalDate(0); saveData(); render(); }
+          break;
+        }
+        case 'skin-lvl': data.skinStiffness[el.dataset.region] = Number(el.dataset.val); data.skinStiffness.isExample = false; saveData(); render(); break;
+
+        // Lungs
+        case 'walk-start': walkNotified = false; timers.walkElapsed = 0; timers.walkPaused = false; timers.walkStart = Date.now(); saveTimers(); render(); break;
+        case 'walk-pause':
+          if (!timers.walkPaused) { timers.walkElapsed = getWalkElapsed(); timers.walkPaused = true; timers.walkStart = null; }
+          else { timers.walkPaused = false; timers.walkStart = Date.now(); }
+          saveTimers(); render(); break;
+        case 'walk-stop': {
+          const m = Math.min(6, Math.max(1, Math.round(getWalkElapsed() / 60)));
+          timers.walkStart = null; timers.walkPaused = false; timers.walkElapsed = 0; saveTimers();
+          drafts.lung.durationMin = m; activeTab = 'lungs'; render(true); break;
+        }
+        case 'walk-discard': timers.walkStart = null; timers.walkPaused = false; timers.walkElapsed = 0; saveTimers(); showToast(t.toast.discarded); render(); break;
+        case 'lung-dur': drafts.lung.durationMin = Number(el.dataset.val); render(); break;
+        case 'lung-hand': drafts.lung.handTemp = el.dataset.val; render(); break;
+        case 'lung-sym': drafts.lung.symptoms[el.dataset.key] = !drafts.lung.symptoms[el.dataset.key]; render(); break;
+
+        // Physio
+        case 'phy-grp': pRunning = false; syncPhysioLoop(); pGroup = el.dataset.val; pStep = 0; pRep = 1; pLeft = ROUTINES[pGroup][0].dur; render(); break;
+        case 'phy-step': pRunning = false; syncPhysioLoop(); pStep = clamp(pStep + Number(el.dataset.delta), 0, ROUTINES[pGroup].length - 1, 0); pRep = 1; pLeft = ROUTINES[pGroup][pStep].dur; render(); break;
+        case 'phy-toggle': pRunning = !pRunning; syncPhysioLoop(); render(); break;
+        case 'phy-reset': pRunning = false; syncPhysioLoop(); pLeft = ROUTINES[pGroup][pStep].dur; render(); break;
+        case 'phy-done': pRunning = false; syncPhysioLoop(); chime(528, 0.4, prefs.sound); data.physioSessions.unshift({ id: uid('ps'), isExample: false, date: getLocalDate(0), type: pGroup }); saveData(); showToast(t.toast.session); render(); break;
+
+        // GI & Meds
+        case 'meal-start': mealNotified = false; timers.mealEnd = Date.now() + Number(el.dataset.hrs) * 3600000; saveTimers(); render(); break;
+        case 'meal-stop': timers.mealEnd = null; saveTimers(); render(); break;
+        case 'med-toggle': {
+          const td = getLocalDate(0);
+          if (!data.medLogsByDate[td]) data.medLogsByDate[td] = {};
+          data.medLogsByDate[td][el.dataset.id] = !data.medLogsByDate[td][el.dataset.id];
+          saveData(); render(); break;
+        }
+        case 'med-reset': data.medLogsByDate[getLocalDate(0)] = {}; saveData(); render(); break;
+        case 'chk-dysph': drafts.chk.dysphagia = !drafts.chk.dysphagia; render(); break;
+        case 'voice-toggle': {
+          const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+          if (!SR) { showToast(t.gi.voiceNo); break; }
+          if (voiceOn && speechRec) { try { speechRec.stop(); } catch {} voiceOn = false; render(); break; }
+          try {
+            const rec = new SR();
+            rec.lang = prefs.lang === 'pt' ? 'pt-PT' : 'en-US';
+            rec.onresult = (ev) => { const tx = ev.results?.[0]?.[0]?.transcript || ''; if (tx) { drafts.chk.notes = drafts.chk.notes ? `${drafts.chk.notes} ${tx}` : tx; render(); } };
+            rec.onerror = () => { voiceOn = false; showToast(t.gi.voiceErr); render(); };
+            rec.onend = () => { voiceOn = false; render(); };
+            speechRec = rec; rec.start(); voiceOn = true; render();
+          } catch { voiceOn = false; showToast(t.gi.voiceErr); }
+          break;
+        }
+
+        // Delete with 6.5s Undo
+        case 'del-item': {
+          const arrKey = el.dataset.arr, id = el.dataset.id, list = data[arrKey] || [];
+          const idx = list.findIndex((x) => x.id === id);
+          if (idx === -1) break;
+          const removed = list.splice(idx, 1)[0];
+          saveData(); render();
+          showToast(t.ctrl.deleted, () => {
+            data[arrKey].splice(Math.min(idx, data[arrKey].length), 0, removed);
+            saveData(); toast = null; render();
+          });
+          break;
+        }
+
+        // Report / Profile / Backup
+        case 'prof-steroid': data.profile.onSteroids = el.dataset.val === '1'; data.profile.isExample = false; saveData(); render(); break;
+        case 'copy-sum': {
+          const s = getReportStats(), rp = t.rep;
+          const lines = [
+            `${t.app} — ${rp.sumTitle} (${rp.periods[String(reportDays)]})`,
+            `${rp.pName}: ${data.profile.name || '—'} (${t.subtypes[data.profile.subtypeKey]})`,
+            `${rp.s1}: ${s.rLogs.length} ep | ${s.avgRayDur} min | RCS ${s.avgRcs}`,
+            `${rp.s2}: ${s.activeU.length} active | ${s.infU.length} alert(s)`,
+            `${rp.s3}: ${s.latestBp ? `${s.latestBp.sys}/${s.latestBp.dia} mmHg` : '—'}${s.bpHigh ? ' [!]' : ''}`,
+            `${rp.s5}: Borg ${s.avgBorg}/10 | ${s.avgWalk} | SpO2: ${s.relSpo2 ? `${s.relSpo2.spo2Rest || '—'}→${s.relSpo2.spo2Post || '—'}%` : '—'}`,
+            ...(s.prompts.length ? ['', rp.s7, ...s.prompts.map((q) => `- ${q}`)] : []),
+            '', rp.sumDisc,
+          ];
+          showToast((await copyText(lines.join('\n'))) ? t.toast.copied : t.toast.copyFail);
+          break;
+        }
+        case 'export-json': {
+          const blob = new Blob([JSON.stringify({ exportedAt: new Date().toISOString(), version: 5, data }, null, 2)], { type: 'application/json' });
+          const url = URL.createObjectURL(blob), a = document.createElement('a');
+          a.href = url; a.download = `esclerocuidado-backup-${getLocalDate(0)}.json`;
+          document.body.appendChild(a); a.click(); document.body.removeChild(a); URL.revokeObjectURL(url);
+          showToast(t.toast.exported); break;
+        }
+        case 'ask-load-ex':
+          if (hasRealData()) { confirmAct = 'loadEx'; render(); requestAnimationFrame(() => document.getElementById('confirm-box')?.scrollIntoView({ behavior: 'smooth', block: 'center' })); }
+          else loadExamplesSafely();
+          break;
+        case 'do-load-ex': loadExamplesSafely(); break;
+        case 'ask-reset': confirmAct = 'reset'; render(); requestAnimationFrame(() => document.getElementById('confirm-box')?.scrollIntoView({ behavior: 'smooth', block: 'center' })); break;
+        case 'do-reset': data = makeEmptyData(); timers = { rayStart: null, mealEnd: null, walkStart: null, walkElapsed: 0, walkPaused: false }; confirmAct = null; saveData(); saveTimers(); showToast(t.toast.resetDone); render(); break;
+        case 'cancel-confirm': confirmAct = null; render(); break;
+      }
+    });
+
+    // Focus-safe typing handler (no full re-render while typing!)
+    const onFieldChange = (e) => {
+      const el = e.target;
+      if (el.id === 'import-file') {
+        const f = el.files && el.files[0]; el.value = '';
+        if (!f || f.size > MAX_IMPORT_BYTES) { showToast(T[prefs.lang].toast.importErr); return; }
+        const rd = new FileReader();
+        rd.onload = () => {
+          try {
+            const p = JSON.parse(String(rd.result));
+            const cand = p && p.data && typeof p.data === 'object' ? p.data : p;
+            if (!cand || typeof cand !== 'object' || Array.isArray(cand)) throw new Error('bad');
+            data = hydrate(cand); saveData(); showToast(T[prefs.lang].toast.imported); render();
+          } catch { showToast(T[prefs.lang].toast.importErr); }
+        };
+        rd.readAsText(f); return;
+      }
+      if (el.dataset.draft) {
+        const p = el.dataset.draft.split('.');
+        if (p.length === 1) drafts[p[0]] = el.value; else drafts[p[0]][p[1]] = el.value;
+        if (p[0] === 'lung') {
+          const l = T[prefs.lang].lungs, c = th(), dl = drafts.lung;
+          document.getElementById('lung-dist-wrap')?.classList.toggle('hidden', !(Number(dl.durationMin) > 0));
+          const sr = Number(dl.spo2Rest) || 0, sp = Number(dl.spo2Post) || 0;
+          const low = (sr > 0 && sr <= 92) || (sp > 0 && sp <= 92);
+          const redF = dl.symptoms.dizziness || dl.symptoms.chestDiscomfort || dl.borg >= 7 || (low && dl.handTemp === 'warm');
+          const cSlot = document.getElementById('lung-cold-alert');
+          if (cSlot) cSlot.innerHTML = low && dl.handTemp === 'cold' ? `<div class="p-3 rounded-xl border text-xs font-bold ${c.amber}">${esc(l.coldNotice)}</div>` : '';
+          const rSlot = document.getElementById('lung-red-alert');
+          if (rSlot) rSlot.innerHTML = redF ? `<div class="p-3 rounded-xl bg-red-600 text-white text-xs font-bold">${esc(l.redAlert)}</div>` : '';
+        }
+      } else if (el.dataset.profile) {
+        data.profile[el.dataset.profile] = el.value;
+        data.profile.isExample = false;
+        saveData();
+        document.getElementById('profile-card')?.classList.remove('is-example-card');
+        const pb = document.getElementById('profile-ex-badge'); if (pb) pb.innerHTML = '';
+        const ei = document.getElementById('er-card-inline'); if (ei) ei.innerHTML = renderErBody(false);
+      }
+    };
+    document.addEventListener('input', onFieldChange);
+    document.addEventListener('change', onFieldChange);
+
+    // Form submissions with clear inline validation
+    document.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const id = e.target.id, t = T[prefs.lang], td = getLocalDate(0);
+      if (id === 'form-ray') {
+        const dur = Number(drafts.ray.durationMin);
+        if (!Number.isFinite(dur) || dur < 1 || dur > 360) { errors.ray = t.ray.errDur; render(); return; }
+        errors.ray = '';
+        data.raynaudLogs.unshift({ id: uid('r'), isExample: false, date: drafts.ray.date || td, time: drafts.ray.time || getTimeHM(), durationMin: Math.round(dur), phases: { ...drafts.ray.phases }, asymmetric: drafts.ray.asymmetric, triggerKey: drafts.ray.triggerKey, severity: drafts.ray.severity, notes: drafts.ray.notes.trim() });
+        drafts.ray.notes = ''; drafts.ray.asymmetric = false; drafts.ray.time = getTimeHM();
+        saveData(); showToast(t.toast.saved); render();
+      } else if (id === 'form-ulcer') {
+        const rawD = String(drafts.ulcer.diameterMm).trim(), diam = rawD !== '' ? Number(rawD) : null;
+        if (diam != null && (!Number.isFinite(diam) || diam < 0 || diam > 60)) { errors.ulcer = t.hands.errDiam; render(); return; }
+        errors.ulcer = '';
+        const prev = data.ulcers.find((u) => !u.isExample && u.digit === drafts.digit && u.lesionType === drafts.ulcer.lesionType);
+        const hist = Array.isArray(prev?.history) ? [...prev.history] : [];
+        if (diam != null) hist.push({ date: td, diameterMm: diam });
+        data.ulcers.unshift({ id: uid('u'), isExample: false, digit: drafts.digit, lesionType: drafts.ulcer.lesionType, status: drafts.ulcer.status, diameterMm: diam, pain: drafts.ulcer.pain, infectionSigns: { ...drafts.ulcer.infectionSigns }, careNote: drafts.ulcer.careNote.trim(), updatedAt: td, history: hist.slice(-10) });
+        drafts.ulcer.diameterMm = ''; drafts.ulcer.careNote = ''; drafts.ulcer.infectionSigns = { redness: false, warmth: false, drainage: false, throbbing: false };
+        saveData(); showToast(t.toast.saved); render();
+      } else if (id === 'form-lung') {
+        const dur = String(drafts.lung.durationMin).trim() === '' ? 0 : Number(drafts.lung.durationMin);
+        if (!Number.isFinite(dur) || dur < 0 || dur > 60) { errors.lung = t.lungs.errDur; render(); return; }
+        const rawDist = String(drafts.lung.distanceM).trim(), dist = rawDist !== '' ? Number(rawDist) : null;
+        if (dist != null && (!Number.isFinite(dist) || dist < 0 || dist > 5000)) { errors.lung = t.lungs.errDist; render(); return; }
+        const sr = String(drafts.lung.spo2Rest).trim() !== '' ? Number(drafts.lung.spo2Rest) : null;
+        const sp = String(drafts.lung.spo2Post).trim() !== '' ? Number(drafts.lung.spo2Post) : null;
+        if ((sr != null && (!Number.isFinite(sr) || sr < 50 || sr > 100)) || (sp != null && (!Number.isFinite(sp) || sp < 50 || sp > 100))) { errors.lung = t.lungs.errSpo2; render(); return; }
+        errors.lung = '';
+        data.pulmonaryLogs.unshift({ id: uid('pul'), isExample: false, date: td, durationMin: Math.round(dur), distanceM: dist != null ? Math.round(dist) : null, borg: drafts.lung.borg, spo2Rest: sr, spo2Post: sp, handTemp: drafts.lung.handTemp, symptoms: { ...drafts.lung.symptoms }, notes: drafts.lung.notes.trim() });
+        drafts.lung.distanceM = ''; drafts.lung.spo2Rest = ''; drafts.lung.spo2Post = ''; drafts.lung.notes = '';
+        drafts.lung.symptoms = { dryCough: false, ankleSwelling: false, dizziness: false, chestDiscomfort: false };
+        saveData(); showToast(t.toast.saved); render();
+      } else if (id === 'form-ap') {
+        const mm = Number(drafts.aperture);
+        if (!Number.isFinite(mm) || mm < 5 || mm > 80) { errors.ap = t.physio.errAp; render(); return; }
+        errors.ap = '';
+        data.apertureLogs.push({ id: uid('a'), isExample: false, date: td, mm: Math.round(mm) });
+        drafts.aperture = ''; saveData(); showToast(t.toast.saved); render();
+      } else if (id === 'form-med') {
+        if (!drafts.medName.trim()) return;
+        data.meds.push({ id: uid('m'), isExample: false, name: drafts.medName.trim(), timingKey: drafts.medTiming });
+        drafts.medName = ''; saveData(); showToast(t.toast.saved); render();
+      } else if (id === 'form-chk') {
+        data.dailyCheckins.unshift({ id: uid('dc'), isExample: false, date: td, ...drafts.chk, notes: drafts.chk.notes.trim() });
+        drafts.chk.notes = ''; drafts.chk.dysphagia = false;
+        saveData(); showToast(t.toast.saved); render();
+      } else if (id === 'form-bp') {
+        const sys = Number(drafts.bp.sys), dia = Number(drafts.bp.dia);
+        if (!Number.isFinite(sys) || !Number.isFinite(dia) || sys < 40 || sys > 300 || dia < 30 || dia > 200 || sys <= dia) { errors.bp = t.rep.errBp; render(); return; }
+        errors.bp = '';
+        data.bpLogs.unshift({ id: uid('bp'), isExample: false, date: td, time: getTimeHM(), sys: Math.round(sys), dia: Math.round(dia) });
+        drafts.bp = { sys: '', dia: '' }; saveData(); showToast(t.toast.saved); render();
+      }
+    });
+
+    // Keyboard accessibility (Escape closes modals; Enter/Space picks SVG fingers)
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && modal) { closeModal(); return; }
+      const tip = e.target.closest && e.target.closest('.svg-tip');
+      if (tip && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); drafts.digit = tip.dataset.digit; render(); }
+    });
+
+    // Initial render
+    render(true);
+  })();
+  </script>
+</body>
+</html>
